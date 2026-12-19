@@ -1,23 +1,185 @@
-/// Layanan login. Saat ini memakai AKUN DEMO lokal supaya alur
-/// login -> dashboard bisa dicoba. Nanti ganti isi fungsi [login]
-/// dengan Firebase Auth atau API server Anda; halaman lain tidak perlu diubah.
+import 'dart:convert';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Layanan autentikasi menggunakan Firebase Auth + sinkronisasi ke backend MySQL (ayokost_db).
+/// Tetap mengembalikan `null` jika berhasil, atau pesan error (String) jika gagal.
 class AuthService {
   AuthService._();
 
-  // ===== Akun demo (hapus saat sudah memakai server sungguhan) =====
-  static const String demoEmail = 'client@ayokost.com';
-  static const String demoPassword = '123456';
+  static final FirebaseAuth _auth = FirebaseAuth.instance;
+  static final GoogleSignIn _googleSignIn = GoogleSignIn();
 
-  /// Mengembalikan `null` jika login berhasil, atau pesan error jika gagal.
+  // Emulator Android pakai 10.0.2.2 | HP Fisik pakai IP Wi-Fi laptop
+  static const String baseUrl = 'http://10.0.2.2/backend_kos/api';
+
+  // Menyimpan role user yang sedang login ('klien' atau 'pemilik')
+  static String currentRole = 'klien';
+
+  /// Sinkronisasi akun Firebase ke tabel `users` di ayokost_db
+  static Future<String?> _syncToBackend(
+    User user, {
+    String role = 'klien',
+    String? customName,
+    String? phone,
+    String? address,
+    String? gender,
+  }) async {
+    try {
+      String? fcmToken;
+      try {
+        fcmToken = await FirebaseMessaging.instance.getToken();
+      } catch (_) {
+        fcmToken = '';
+      }
+
+      final response = await http.post(
+        Uri.parse('$baseUrl/register_sync.php'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'firebase_uid': user.uid,
+          'name': customName ??
+              user.displayName ??
+              user.email?.split('@')[0] ??
+              'User',
+          'email': user.email ?? '',
+          'role': role,
+          'fcm_token': fcmToken ?? '',
+          if (phone != null) 'phone': phone,
+          if (address != null) 'address': address,
+          if (gender != null) 'gender': gender,
+        }),
+      );
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        if (data['status'] == true) {
+          currentRole = data['role']?.toString() ?? role;
+          return null; // berhasil
+        }
+        return data['message']?.toString() ?? 'Gagal sinkron ke database';
+      }
+      return 'Server error (HTTP ${response.statusCode})';
+    } catch (e) {
+      return 'Tidak dapat terhubung ke server XAMPP: $e';
+    }
+  }
+
+  /// Login dengan Email & Password.
+  /// Mengembalikan `null` jika berhasil, atau pesan error jika gagal.
   static Future<String?> login(String email, String password) async {
-    await Future.delayed(const Duration(milliseconds: 800)); // simulasi loading
+    try {
+      final cred = await _auth.signInWithEmailAndPassword(
+        email: email.trim(),
+        password: password.trim(),
+      );
+      return await _syncToBackend(cred.user!);
+    } on FirebaseAuthException catch (e) {
+      switch (e.code) {
+        case 'user-not-found':
+          return 'Akun tidak ditemukan';
+        case 'wrong-password':
+        case 'invalid-credential':
+          return 'Email atau sandi salah';
+        case 'invalid-email':
+          return 'Format email tidak valid';
+        default:
+          return e.message ?? 'Login gagal';
+      }
+    } catch (e) {
+      return 'Terjadi kesalahan: $e';
+    }
+  }
 
-    if (email.toLowerCase() != demoEmail) {
-      return 'Akun tidak ditemukan';
+  /// Register dengan Nama, Email & Password (serta biodata opsional).
+  /// Mengembalikan `null` jika berhasil, atau pesan error jika gagal.
+  static Future<String?> register({
+    required String name,
+    required String email,
+    required String password,
+    String role = 'klien',
+    String? phone,
+    String? address,
+    String? gender,
+  }) async {
+    try {
+      final cred = await _auth.createUserWithEmailAndPassword(
+        email: email.trim(),
+        password: password.trim(),
+      );
+      final user = cred.user!;
+      await user.updateDisplayName(name.trim());
+
+      // Simpan biodata tambahan secara lokal per UID agar langsung sinkron
+      final prefs = await SharedPreferences.getInstance();
+      if (phone != null && phone.trim().isNotEmpty) {
+        await prefs.setString('profile_phone_${user.uid}', phone.trim());
+      }
+      if (address != null && address.trim().isNotEmpty) {
+        await prefs.setString('profile_address_${user.uid}', address.trim());
+      }
+      if (gender != null && gender.trim().isNotEmpty) {
+        await prefs.setString('profile_gender_${user.uid}', gender.trim());
+      }
+
+      return await _syncToBackend(
+        user,
+        role: role,
+        customName: name.trim(),
+        phone: phone?.trim(),
+        address: address?.trim(),
+        gender: gender?.trim(),
+      );
+    } on FirebaseAuthException catch (e) {
+      switch (e.code) {
+        case 'email-already-in-use':
+          return 'Email sudah terdaftar';
+        case 'weak-password':
+          return 'Sandi terlalu lemah (minimal 6 karakter)';
+        case 'invalid-email':
+          return 'Format email tidak valid';
+        default:
+          return e.message ?? 'Pendaftaran gagal';
+      }
+    } catch (e) {
+      return 'Terjadi kesalahan: $e';
     }
-    if (password != demoPassword) {
-      return 'Sandi salah';
+  }
+
+  /// Alias `signInWithGoogle()` untuk login / daftar menggunakan Akun Google.
+  static Future<String?> signInWithGoogle({String role = 'klien'}) {
+    return loginWithGoogle(role: role);
+  }
+
+  /// Login / Daftar menggunakan Akun Google.
+  /// Mengembalikan `null` jika berhasil, atau pesan error jika gagal/batal.
+  static Future<String?> loginWithGoogle({String role = 'klien'}) async {
+    try {
+      final GoogleSignInAccount? googleUser = await _googleSignIn.signIn();
+      if (googleUser == null) return 'Login Google dibatalkan';
+
+      final GoogleSignInAuthentication googleAuth =
+          await googleUser.authentication;
+      final OAuthCredential credential = GoogleAuthProvider.credential(
+        accessToken: googleAuth.accessToken,
+        idToken: googleAuth.idToken,
+      );
+
+      final cred = await _auth.signInWithCredential(credential);
+      return await _syncToBackend(cred.user!, role: role);
+    } on FirebaseAuthException catch (e) {
+      return e.message ?? 'Login Google gagal';
+    } catch (e) {
+      return 'Terjadi kesalahan Google Sign-In: $e';
     }
-    return null; // berhasil
+  }
+
+  /// Logout dari Firebase dan Google.
+  static Future<void> logout() async {
+    await _googleSignIn.signOut();
+    await _auth.signOut();
   }
 }

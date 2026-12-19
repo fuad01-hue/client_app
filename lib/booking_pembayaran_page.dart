@@ -3,7 +3,9 @@ import 'payment_page.dart';
 
 
 class BookingPembayaranPage extends StatefulWidget {
-  const BookingPembayaranPage({super.key});
+  final Map<String, dynamic>? bookingData;
+
+  const BookingPembayaranPage({super.key, this.bookingData});
 
   @override
   State<BookingPembayaranPage> createState() => _BookingPembayaranPageState();
@@ -16,6 +18,7 @@ class _BookingPembayaranPageState extends State<BookingPembayaranPage> {
   @override
   void initState() {
     super.initState();
+    // TODO: Sambungkan ke endpoint booking di http://10.0.2.2/backend_kos/api/ jika sudah tersedia.
     _bookingList = [
       {
         'id': '1',
@@ -59,6 +62,21 @@ class _BookingPembayaranPageState extends State<BookingPembayaranPage> {
         'image': 'assets/Kost-meranti.png',
       },
     ];
+
+    if (widget.bookingData != null) {
+      final data = widget.bookingData!;
+      _bookingList.insert(0, {
+        'id': data['id']?.toString() ?? DateTime.now().millisecondsSinceEpoch.toString(),
+        'title': data['namaKos']?.toString() ?? data['title']?.toString() ?? 'Kost',
+        'period': data['period']?.toString() ?? data['durasi']?.toString() ?? '-',
+        'total': data['total']?.toString() ?? data['totalBayar']?.toString() ?? 'Rp 0',
+        'status': data['status']?.toString() ?? 'Menunggu Bayar',
+        'badgeBg': const Color(0xFFFEF3C7),
+        'badgeTextColor': const Color(0xFFD97706),
+        'image': data['image']?.toString() ?? 'assets/Kost-meranti.png',
+        if (data['extraInfo'] != null) 'extraInfo': data['extraInfo'],
+      });
+    }
   }
 
   // Fungsi Batalkan Booking

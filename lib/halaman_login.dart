@@ -114,6 +114,34 @@ class _HalamanLoginState extends State<HalamanLogin> {
     tampilNotif(context, 'Berhasil Masuk');
   }
 
+  Future<void> _masukGoogle() async {
+    if (_loading) return;
+    FocusScope.of(context).unfocus();
+
+    setState(() {
+      _error = null;
+      _loading = true;
+    });
+
+    final hasil = await AuthService.loginWithGoogle();
+    if (!mounted) return;
+
+    if (hasil != null) {
+      setState(() {
+        _loading = false;
+        _error = hasil;
+      });
+      return;
+    }
+
+    setState(() => _loading = false);
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const MainScreen()),
+      (route) => false,
+    );
+    tampilNotif(context, 'Berhasil Masuk');
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -208,31 +236,35 @@ class _HalamanLoginState extends State<HalamanLogin> {
                       ),
                     ),
                     GestureDetector(
-                   onTap: () {
-                     Navigator.push(
-                       context,
-                       MaterialPageRoute(
-                         builder: (context) => const ResetPasswordPage(),
-                       ),
-                     );
-                   },
-                   child: Padding(
-                     padding: const EdgeInsets.symmetric(vertical: 4),
-                     child: Text(
-                       'Lupa Password?',
-                       style: GoogleFonts.nunito(
-                         color: _kBiruLink,
-                         fontSize: 14,
-                       ),
-                     ),
-                   ),
-                 ),
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const ResetPasswordPage(),
+                          ),
+                        );
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Text(
+                          'Lupa Password?',
+                          style: GoogleFonts.nunito(
+                            color: _kBiruLink,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 36),
 
                 // Tombol MASUK
                 _TombolMasuk(onTap: _masuk, loading: _loading),
+                const SizedBox(height: 12),
+
+                // Tombol Masuk dengan Google
+                _TombolGoogle(onTap: _masukGoogle, loading: _loading),
                 const SizedBox(height: 12),
 
                 // Daftar sekarang
@@ -358,10 +390,22 @@ class _Elips extends GradientTransform {
   Matrix4? transform(Rect bounds, {TextDirection? textDirection}) {
     final c = bounds.center;
     return Matrix4(
-      sx, 0, 0, 0,
-      0, 1, 0, 0,
-      0, 0, 1, 0,
-      c.dx * (1 - sx), 0, 0, 1,
+      sx,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      c.dx * (1 - sx),
+      0,
+      0,
+      1,
     );
   }
 }
@@ -410,6 +454,46 @@ class _TombolMasuk extends StatelessWidget {
                     ),
                   ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TombolGoogle extends StatelessWidget {
+  const _TombolGoogle({required this.onTap, this.loading = false});
+
+  final VoidCallback onTap;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: double.infinity,
+      height: 50,
+      child: OutlinedButton(
+        onPressed: loading ? null : onTap,
+        style: OutlinedButton.styleFrom(
+          backgroundColor: Colors.white,
+          side: const BorderSide(color: Color(0xFFDADCE0)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Image.asset('assets/google_logo.png', width: 30, height: 30),
+            const SizedBox(width: 15),
+            Text(
+              'Masuk dengan Google',
+              style: GoogleFonts.poppins(
+                color: Colors.black87,
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
         ),
       ),
     );

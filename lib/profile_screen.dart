@@ -1,4 +1,7 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'halaman_login.dart';
 import 'edit_profil_page.dart';
 import 'riwayat_pencarian_page.dart';
@@ -8,8 +11,53 @@ import 'setting_notifikasi_page.dart';
 import 'ubah_kata_sandi_page.dart';
 import 'bantuan_cs_page.dart';
 
-class ProfileScreen extends StatelessWidget {
+class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
+
+  @override
+  State<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends State<ProfileScreen> {
+  String _displayName = '';
+  String _phone = '-';
+  String _address = 'Lhokseumawe';
+  String? _photoPath;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProfileData();
+  }
+
+  Future<void> _loadProfileData() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    final savedName = prefs.getString('profile_name_${user.uid}');
+    final savedPhone = prefs.getString('profile_phone_${user.uid}');
+    final savedAddress = prefs.getString('profile_address_${user.uid}');
+    final savedPhoto = prefs.getString('profile_photo_${user.uid}');
+    if (!mounted) return;
+    setState(() {
+      _displayName = (savedName != null && savedName.trim().isNotEmpty)
+          ? savedName.trim()
+          : (user.displayName?.trim().isNotEmpty == true
+              ? user.displayName!.trim()
+              : (user.email?.split('@').first ?? 'Pengguna'));
+      _phone = (savedPhone != null && savedPhone.trim().isNotEmpty)
+          ? savedPhone.trim()
+          : (user.phoneNumber?.trim().isNotEmpty == true
+              ? user.phoneNumber!.trim()
+              : '-');
+      _address = (savedAddress != null && savedAddress.trim().isNotEmpty)
+          ? savedAddress.trim()
+          : 'Lhokseumawe';
+      _photoPath = (savedPhoto != null && savedPhoto.trim().isNotEmpty && File(savedPhoto).existsSync())
+          ? savedPhoto
+          : null;
+    });
+  }
 
   void _tampilkanKonfirmasiKeluar(BuildContext context) {
     showModalBottomSheet(
@@ -52,8 +100,10 @@ class ProfileScreen extends StatelessWidget {
                 width: double.infinity,
                 height: 44,
                 child: ElevatedButton(
-                  onPressed: () {
+                  onPressed: () async {
                     Navigator.pop(ctx);
+                    await FirebaseAuth.instance.signOut();
+                    if (!context.mounted) return;
                     Navigator.pushAndRemoveUntil(
                       context,
                       MaterialPageRoute(builder: (context) => const HalamanLogin()),
@@ -109,6 +159,14 @@ class ProfileScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final user = FirebaseAuth.instance.currentUser;
+    final displayName = _displayName.isNotEmpty
+        ? _displayName
+        : ((user?.displayName?.trim().isNotEmpty == true)
+            ? user!.displayName!.trim()
+            : (user?.email?.split('@').first ?? 'Pengguna'));
+    final email = user?.email ?? '-';
+
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       body: Column(
@@ -167,41 +225,56 @@ class ProfileScreen extends StatelessWidget {
                     children: [
                       ClipRRect(
                         borderRadius: BorderRadius.circular(30),
-                        child: Image.asset(
-                          'assets/foto_profile_1.png',
-                          width: 54,
-                          height: 54,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => const CircleAvatar(
-                            radius: 27,
-                            backgroundColor: Colors.grey,
-                            child: Icon(Icons.person, color: Colors.white),
-                          ),
-                        ),
+                        child: _photoPath != null
+                            ? Image.file(
+                                File(_photoPath!),
+                                width: 54,
+                                height: 54,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => const CircleAvatar(
+                                  radius: 27,
+                                  backgroundColor: Colors.grey,
+                                  child: Icon(Icons.person, color: Colors.white),
+                                ),
+                              )
+                            : Image.asset(
+                                'assets/foto_profile_1.png',
+                                width: 54,
+                                height: 54,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => const CircleAvatar(
+                                  radius: 27,
+                                  backgroundColor: Colors.grey,
+                                  child: Icon(Icons.person, color: Colors.white),
+                                ),
+                              ),
                       ),
                       const SizedBox(width: 14),
-                      const Expanded(
+                      Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Nama Kamu',
-                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                              displayName,
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                             ),
-                            SizedBox(height: 4),
+                            const SizedBox(height: 4),
                             Text(
-                              'Laki-Laki\n08*******990\nLhokseumawe',
-                              style: TextStyle(fontSize: 11, color: Colors.grey, height: 1.3),
+                              '$email\n$_phone\n$_address',
+                              style: const TextStyle(fontSize: 11, color: Colors.grey, height: 1.3),
                             ),
                           ],
                         ),
                       ),
                       OutlinedButton(
-                        onPressed: () {
-                          Navigator.push(
+                        onPressed: () async {
+                          final updated = await Navigator.push<bool>(
                             context,
                             MaterialPageRoute(builder: (context) => const EditProfilPage()),
                           );
+                          if (updated == true || mounted) {
+                            await _loadProfileData();
+                          }
                         },
                         style: OutlinedButton.styleFrom(
                           side: const BorderSide(color: Color(0xFF1E88E5)),

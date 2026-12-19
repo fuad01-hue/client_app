@@ -1,0 +1,54 @@
+{
+  "project_info": {
+    "project_number": "549683636235",
+    "project_id": "ayokost-app",
+    "storage_bucket": "ayokost-app.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:549683636235:android:e296770bc12c1f658e3f0e",
+        "android_client_info": {
+          "package_name": "com.example.flutter_application_1"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "549683636235-hk087eeu5v12fvq3h7em198e8hf7fo2e.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.flutter_application_1",
+            "certificate_hash": "80e2a72d5d7e13794ed9a62f5f40ce9e98240af4"
+          }
+        },
+        {
+          "client_id": "549683636235-inghi24mhs2ghkub39fs326l77jut88m.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBMUfX04_Af-gvT23dXmUHKNcUY6BwOGIg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "549683636235-inghi24mhs2ghkub39fs326l77jut88m.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "549683636235-j7119k833c3d3ad9mdavgnn9akn44m1q.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.flutterApplication1"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

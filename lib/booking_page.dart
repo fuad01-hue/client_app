@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'payment_page.dart';
 
 class BookingPage extends StatefulWidget {
@@ -22,11 +23,22 @@ class _BookingPageState extends State<BookingPage> {
 
   DateTime? _jadwalMasuk;
   DateTime? _jadwalKeluar;
+
+  @override
+  void initState() {
+    super.initState();
+    final user = FirebaseAuth.instance.currentUser;
+    if (user?.displayName != null && user!.displayName!.trim().isNotEmpty) {
+      _namaController.text = user.displayName!.trim();
+    }
+  }
+
   // Perhitungan harga otomatis berdasarkan tipe sewa & durasi
   int _getBaseMonthlyPrice() {
-    if (widget.kostData != null && widget.kostData is Map) {
-      final p = widget.kostData?['price']?.toString() ?? '';
-      final clean = p.replaceAll(RegExp(r'[^\\d]'), '');
+    if (widget.kostData != null) {
+      final raw = widget.kostData?['price_per_month'] ?? widget.kostData?['price'];
+      final p = raw?.toString() ?? '';
+      final clean = p.replaceAll(RegExp(r'[^\d]'), '');
       if (clean.isNotEmpty) {
         if (p.contains(',00') && clean.endsWith('00')) {
           final val = int.tryParse(clean.substring(0, clean.length - 2));
@@ -36,12 +48,12 @@ class _BookingPageState extends State<BookingPage> {
         if (val != null && val > 0) return val;
       }
     }
-    return 700000;
+    return 0;
   }
 
   int get _hargaPerBulan => _getBaseMonthlyPrice();
-  int get _hargaPerMinggu => (_hargaPerBulan == 700000) ? 250000 : ((_hargaPerBulan * 0.35) / 1000).round() * 1000;
-  int get _hargaPerHari => (_hargaPerBulan == 700000) ? 50000 : ((_hargaPerBulan * 0.08) / 1000).round() * 1000;
+  int get _hargaPerMinggu => ((_hargaPerBulan / 4) / 1000).round() * 1000;
+  int get _hargaPerHari => ((_hargaPerBulan / 30) / 1000).round() * 1000;
 
   String _formatRupiah(int nominal) {
     final str = nominal.toString();
@@ -560,7 +572,7 @@ class _BookingPageState extends State<BookingPage> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        'Tarif ()',
+                        'Tarif ($_tipeSewa)',
                         style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
                       ),
                       Text(

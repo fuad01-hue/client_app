@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'main_screen.dart';
 
 class DetailPembayaranPage extends StatelessWidget {
@@ -8,17 +9,22 @@ class DetailPembayaranPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Data dinamis dengan fallback ke nilai default sesuai rancangan Figma
-    final idTransaksi = paymentData?['idTransaksi'] ?? 'KOS-20260817-007';
-    final metodePembayaran = paymentData?['metodePembayaran'] ?? 'Transfer Bank';
-    final status = paymentData?['status'] ?? 'Lunas';
-    final namaKos = paymentData?['namaKos'] ?? 'Kos Mahogani';
-    final penyewa = paymentData?['penyewa'] ?? 'fuad';
-    final lokasi = paymentData?['lokasi'] ?? 'Lhokseumawe';
-    final tipeSewa = paymentData?['tipeSewa'] ?? 'mingguan';
-    final biayaLayanan = paymentData?['biayaLayanan'] ?? 'gratis';
-    final totalBayar = paymentData?['totalBayar'] ?? 'Rp 1.002.500';
-    final tanggal = paymentData?['tanggal'] ?? '17 Agustus 2026, 07:25:09 WIB';
+    // TODO: Kirim/ambil data transaksi dari http://10.0.2.2/backend_kos/api/ jika endpoint booking sudah tersedia.
+    final currentUser = FirebaseAuth.instance.currentUser;
+    // Data dinamis dari booking sebelumnya dengan fallback aman
+    final idTransaksi = paymentData?['idTransaksi']?.toString() ?? 'KOS-20260817-007';
+    final metodePembayaran = paymentData?['metodePembayaran']?.toString() ?? 'Transfer Bank';
+    final status = paymentData?['status']?.toString() ?? 'Lunas';
+    final namaKos = paymentData?['namaKos']?.toString() ?? 'Kos Mahogani';
+    final penyewa = paymentData?['penyewa']?.toString() ??
+        (currentUser?.displayName?.trim().isNotEmpty == true
+            ? currentUser!.displayName!.trim()
+            : (currentUser?.email ?? 'Penyewa'));
+    final lokasi = paymentData?['lokasi']?.toString() ?? 'Lhokseumawe';
+    final tipeSewa = paymentData?['tipeSewa']?.toString() ?? 'Bulanan';
+    final biayaLayanan = paymentData?['biayaLayanan']?.toString() ?? 'Gratis';
+    final totalBayar = paymentData?['totalBayar']?.toString() ?? 'Rp 0';
+    final tanggal = paymentData?['tanggal']?.toString() ?? '-';
 
     return Scaffold(
       backgroundColor: const Color(0xFFF4F7FC),

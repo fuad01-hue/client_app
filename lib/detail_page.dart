@@ -10,20 +10,50 @@ class DetailPage extends StatelessWidget {
     required this.kostData,
   });
 
-  @override
-  Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    final topPadding = MediaQuery.paddingOf(context).top;
+  String _formatRupiah(dynamic rawPrice) {
+    final p = rawPrice?.toString() ?? '';
+    final clean = p.replaceAll(RegExp(r'[^\d]'), '');
+    int nominal = int.tryParse(clean) ?? 0;
+    if (p.contains(',00') && clean.endsWith('00')) {
+      nominal = int.tryParse(clean.substring(0, clean.length - 2)) ?? nominal;
+    }
+    if (nominal <= 0) return 'Rp 0';
+    final str = nominal.toString();
+    final buffer = StringBuffer();
+    int count = 0;
+    for (int i = str.length - 1; i >= 0; i--) {
+      buffer.write(str[i]);
+      count++;
+      if (count % 3 == 0 && i != 0) {
+        buffer.write('.');
+      }
+    }
+    return 'Rp ${buffer.toString().split('').reversed.join('')}';
+  }
 
-    // Foto interior kamar yang bisa digeser horizontal
-    final List<String> interiorPhotos = [
-      'assets/Interior-kamar.png',
-      'assets/Interior-kamar.png',
-      'assets/Interior-kamar.png',
-    ];
+  String _getFallbackAsset() {
+    final existing = kostData['image']?.toString() ?? '';
+    if (existing.isNotEmpty && existing.startsWith('assets/')) {
+      return existing;
+    }
+    final name = (kostData['name']?.toString() ?? '').toLowerCase();
+    if (name.contains('mahogani')) return 'assets/Kost-Mahogani.png';
+    if (name.contains('mahanti') || name.contains('mahonti')) {
+      return 'assets/Kost-mahonti.png';
+    }
+    return 'assets/Kost-meranti.png';
+  }
 
-    // Daftar fasilitas kamar sesuai tampilan Figma
-    final List<String> fasilitas = [
+  List<String> _parseFacilities(dynamic raw) {
+    if (raw is List) {
+      final list = raw.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList();
+      if (list.isNotEmpty) return list;
+    }
+    if (raw is String && raw.trim().isNotEmpty) {
+      final list = raw.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+      if (list.isNotEmpty) return list;
+    }
+    return [
       'AC',
       'Kasur',
       'Meja',
@@ -33,6 +63,38 @@ class DetailPage extends StatelessWidget {
       'Kursi',
       'Wifi',
     ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final topPadding = MediaQuery.paddingOf(context).top;
+
+    final imageUrl = kostData['image_url']?.toString().trim() ?? '';
+    final fallbackAsset = _getFallbackAsset();
+    final hargaFormatted = _formatRupiah(kostData['price_per_month'] ?? kostData['price']);
+    final city = kostData['city']?.toString().trim() ?? '';
+    final address = kostData['address']?.toString().trim() ?? '';
+    final lokasiText = address.isNotEmpty && city.isNotEmpty
+        ? '$address, $city'
+        : (city.isNotEmpty
+            ? city
+            : (address.isNotEmpty
+                ? address
+                : (kostData['location']?.toString() ?? 'Kota Lhokseumawe')));
+    final availableRooms = kostData['available_rooms']?.toString() ?? '';
+    final totalRooms = kostData['total_rooms']?.toString() ?? '';
+    final description = kostData['description']?.toString().trim() ?? '';
+
+    // Foto interior kamar yang bisa digeser horizontal
+    final List<String> interiorPhotos = [
+      'assets/Interior-kamar.png',
+      'assets/Interior-kamar.png',
+      'assets/Interior-kamar.png',
+    ];
+
+    // Daftar fasilitas kamar dari API atau fallback
+    final List<String> fasilitas = _parseFacilities(kostData['facilities']);
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -115,21 +177,36 @@ class DetailPage extends StatelessWidget {
                           ),
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(18),
-                            child: Image.asset(
-                              kostData['image'] ?? 'assets/Kost-meranti.png',
-                              width: double.infinity,
-                              height: 175,
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) => Container(
-                                color: Colors.grey.shade200,
-                                alignment: Alignment.center,
-                                child: const Icon(
-                                  Icons.home_work_outlined,
-                                  size: 48,
-                                  color: Colors.grey,
-                                ),
-                              ),
-                            ),
+                            child: imageUrl.isNotEmpty && imageUrl.startsWith('http')
+                                ? Image.network(
+                                    imageUrl,
+                                    width: double.infinity,
+                                    height: 175,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (context, error, stackTrace) =>
+                                        Image.asset(
+                                      fallbackAsset,
+                                      width: double.infinity,
+                                      height: 175,
+                                      fit: BoxFit.cover,
+                                    ),
+                                  )
+                                : Image.asset(
+                                    fallbackAsset,
+                                    width: double.infinity,
+                                    height: 175,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (context, error, stackTrace) =>
+                                        Container(
+                                      color: Colors.grey.shade200,
+                                      alignment: Alignment.center,
+                                      child: const Icon(
+                                        Icons.home_work_outlined,
+                                        size: 48,
+                                        color: Colors.grey,
+                                      ),
+                                    ),
+                                  ),
                           ),
                         ),
                       ),
@@ -178,21 +255,24 @@ class DetailPage extends StatelessWidget {
                           const SizedBox(width: 8),
                           const Icon(Icons.location_on_outlined, size: 15, color: Colors.grey),
                           const SizedBox(width: 3),
-                          Text(
-                            kostData['location'] ?? 'Kota Lhokseumawe',
-                            style: const TextStyle(fontSize: 12, color: Colors.black54),
+                          Expanded(
+                            child: Text(
+                              lokasiText,
+                              style: const TextStyle(fontSize: 12, color: Colors.black54),
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ],
                       ),
 
                       const SizedBox(height: 8),
 
-                      // Rating Bintang
-                      const Row(
+                      // Rating Bintang & Harga/Kamar
+                      Row(
                         children: [
-                          Icon(Icons.star, size: 15, color: Colors.amber),
-                          SizedBox(width: 4),
-                          Text(
+                          const Icon(Icons.star, size: 15, color: Colors.amber),
+                          const SizedBox(width: 4),
+                          const Text(
                             '4.7 (12)',
                             style: TextStyle(
                               fontSize: 12,
@@ -200,12 +280,54 @@ class DetailPage extends StatelessWidget {
                               color: Colors.black87,
                             ),
                           ),
+                          if (availableRooms.isNotEmpty || totalRooms.isNotEmpty) ...[
+                            const SizedBox(width: 12),
+                            const Icon(Icons.meeting_room_outlined, size: 15, color: Colors.grey),
+                            const SizedBox(width: 3),
+                            Text(
+                              'Kamar: ${availableRooms.isNotEmpty ? availableRooms : '-'} / ${totalRooms.isNotEmpty ? totalRooms : '-'}',
+                              style: const TextStyle(fontSize: 12, color: Colors.black54),
+                            ),
+                          ],
                         ],
+                      ),
+
+                      const SizedBox(height: 8),
+
+                      // Harga per bulan dari API
+                      Text(
+                        '$hargaFormatted / bulan',
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF1E88E5),
+                        ),
                       ),
 
                       const SizedBox(height: 12),
                       const Divider(height: 1, color: Color(0xFFEEEEEE)),
                       const SizedBox(height: 12),
+
+                      if (description.isNotEmpty) ...[
+                        const Text(
+                          'Deskripsi',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.black87,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          description,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: Colors.black87,
+                            height: 1.4,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
 
                       // Fasilitas Kamar (Format List Titik/Bullet Figma)
                       const Text(
@@ -335,7 +457,7 @@ class DetailPage extends StatelessWidget {
                         child: OutlinedButton(
                           onPressed: () {
                             // Mengambil nama kos yang sedang dilihat (default 'Kost Meranti')
-                            final namaKos = kostData?['name'] ?? 'Kost Meranti';
+                            final namaKos = kostData['name'] ?? 'Kost Meranti';
 
                             // Navigasi langsung membuka ruang chat
                             Navigator.push(

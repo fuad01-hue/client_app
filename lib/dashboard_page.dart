@@ -1,4 +1,7 @@
+import 'dart:convert';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'detail_page.dart';
 import 'notification_screen.dart';
 import 'profile_screen.dart';
@@ -19,6 +22,7 @@ class DashboardPage extends StatefulWidget {
 class _DashboardPageState extends State<DashboardPage> {
   String _selectedCategory = 'Semua';
   final String _searchQuery = '';
+  bool _isLoading = false;
 
   final List<String> _categories = [
     'Semua',
@@ -27,7 +31,8 @@ class _DashboardPageState extends State<DashboardPage> {
     'Campur',
   ];
 
-  static final List<Map<String, dynamic>> _allKosts = [
+  // Data default/cadangan jika server PHP belum mengembalikan data
+  static final List<Map<String, dynamic>> _fallbackKosts = [
     {
       'name': 'Kost Meranti',
       'location': 'Kota Lhokseumawe',
@@ -57,6 +62,96 @@ class _DashboardPageState extends State<DashboardPage> {
     },
   ];
 
+  List<Map<String, dynamic>> _allKosts = List.from(_fallbackKosts);
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchKosts();
+  }
+
+  /// Mengambil daftar kost dari backend PHP (api/get_kosts.php)
+  Future<void> _fetchKosts() async {
+    setState(() => _isLoading = true);
+    try {
+      final response = await http
+          .get(Uri.parse('http://10.0.2.2/backend_kos/api/get_kosts.php'))
+          .timeout(const Duration(seconds: 5));
+
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        final List rawList =
+            decoded is List ? decoded : (decoded['data'] as List? ?? []);
+
+        if (rawList.isNotEmpty) {
+          setState(() {
+            _allKosts = rawList.map((item) {
+              final map = Map<String, dynamic>.from(item as Map);
+              final name = (map['name'] ?? 'Tanpa Nama').toString();
+
+              // Format harga dari "950000" -> "Rp. 950.000 / Bulan"
+              final rawPrice = int.tryParse(
+                    (map['price_per_month'] ?? map['price'] ?? '0').toString(),
+                  ) ??
+                  0;
+              final formattedPrice =
+                  'Rp. ${rawPrice.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.')} / Bulan';
+
+              // Fallback gambar lokal jika image_url di database masih null
+              String fallbackImage = 'assets/Kost-meranti.png';
+              if (name.toLowerCase().contains('mahogani')) {
+                fallbackImage = 'assets/Kost-Mahogani.png';
+              } else if (name.toLowerCase().contains('mahonti')) {
+                fallbackImage = 'assets/Kost-mahonti.png';
+              }
+
+              final apiImage = map['image_url']?.toString();
+              final imagePath = (apiImage != null && apiImage.isNotEmpty)
+                  ? apiImage
+                  : fallbackImage;
+
+              return {
+                'id': map['id'],
+                'name': name,
+                'location': map['city'] ?? map['address'] ?? 'Kota Lhokseumawe',
+                'address': map['address'] ?? '',
+                'price': formattedPrice,
+                'favPrice': formattedPrice,
+                'price_per_month': rawPrice,
+                'type': map['type'] ?? map['tipe'] ?? 'Campur',
+                'image': imagePath,
+                'facilities': map['facilities'] ?? '',
+                'description': map['description'] ?? '',
+                'available_rooms': map['available_rooms'] ?? '0',
+                'total_rooms': map['total_rooms'] ?? '0',
+                'isFavorite': map['isFavorite'] == true ||
+                    map['is_favorite'] == 1 ||
+                    map['is_favorite'] == true,
+              };
+            }).toList();
+          });
+        }
+      }
+    } catch (_) {
+      // Tetap gunakan _fallbackKosts jika server XAMPP sedang mati/belum ada endpoint
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  String _getDisplayName() {
+    final user = FirebaseAuth.instance.currentUser;
+    final name = user?.displayName;
+    if (name != null && name.trim().isNotEmpty) {
+      return name.trim();
+    }
+    final email = user?.email;
+    if (email != null && email.contains('@')) {
+      return email.split('@')[0];
+    }
+    return 'Kamu';
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool isFav = widget.isFavoriteView;
@@ -72,8 +167,8 @@ class _DashboardPageState extends State<DashboardPage> {
         return (kost['isFavorite'] == true) && matchesSearch;
       }
 
-      final matchesCategory = _selectedCategory == 'Semua' ||
-          kost['type'] == _selectedCategory;
+      final matchesCategory =
+          _selectedCategory == 'Semua' || kost['type'] == _selectedCategory;
       return matchesCategory && matchesSearch;
     }).toList();
 
@@ -94,24 +189,32 @@ class _DashboardPageState extends State<DashboardPage> {
 
           // 3. Daftar Kartu Kos
           Expanded(
-            child: filteredKosts.isEmpty
-                ? Center(
-                    child: Text(
-                      isFav
-                          ? 'Belum ada kos favorit'
-                          : 'Tidak ada kos ditemukan',
-                      style: const TextStyle(color: Colors.grey),
-                    ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                    physics: const BouncingScrollPhysics(),
-                    itemCount: filteredKosts.length,
-                    itemBuilder: (context, index) {
-                      final kost = filteredKosts[index];
-                      return _buildKostCard(kost, isFav);
-                    },
-                  ),
+            child: _isLoading && _allKosts.isEmpty
+                ? const Center(child: CircularProgressIndicator())
+                : filteredKosts.isEmpty
+                    ? Center(
+                        child: Text(
+                          isFav
+                              ? 'Belum ada kos favorit'
+                              : 'Tidak ada kos ditemukan',
+                          style: const TextStyle(color: Colors.grey),
+                        ),
+                      )
+                    : RefreshIndicator(
+                        onRefresh: _fetchKosts,
+                        child: ListView.builder(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 20, vertical: 8),
+                          physics: const BouncingScrollPhysics(
+                            parent: AlwaysScrollableScrollPhysics(),
+                          ),
+                          itemCount: filteredKosts.length,
+                          itemBuilder: (context, index) {
+                            final kost = filteredKosts[index];
+                            return _buildKostCard(kost, isFav);
+                          },
+                        ),
+                      ),
           ),
         ],
       ),
@@ -165,17 +268,17 @@ class _DashboardPageState extends State<DashboardPage> {
                             ),
                           );
                         },
-                        child: const Row(
+                        child: Row(
                           children: [
-                            Icon(
+                            const Icon(
                               Icons.account_circle_outlined,
                               color: Colors.white,
                               size: 38,
                             ),
-                            SizedBox(width: 10),
+                            const SizedBox(width: 10),
                             Text(
-                              'Hi, Nama Kamu',
-                              style: TextStyle(
+                              'Hi, ${_getDisplayName()}',
+                              style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 16,
                                 fontWeight: FontWeight.bold,
@@ -279,7 +382,8 @@ class _DashboardPageState extends State<DashboardPage> {
             child: GestureDetector(
               onTap: () => setState(() => _selectedCategory = category),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                 decoration: BoxDecoration(
                   color: isSelected ? const Color(0xFF42A5F5) : Colors.white,
                   borderRadius: BorderRadius.circular(8),
@@ -300,6 +404,34 @@ class _DashboardPageState extends State<DashboardPage> {
             ),
           );
         }).toList(),
+      ),
+    );
+  }
+
+  Widget _buildKostImage(String imagePath) {
+    final bool isNetwork = imagePath.startsWith('http');
+    if (isNetwork) {
+      return Image.network(
+        imagePath,
+        width: double.infinity,
+        height: 160,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => Container(
+          height: 160,
+          color: Colors.grey.shade200,
+          child: const Icon(Icons.home, size: 40, color: Colors.grey),
+        ),
+      );
+    }
+    return Image.asset(
+      imagePath,
+      width: double.infinity,
+      height: 160,
+      fit: BoxFit.cover,
+      errorBuilder: (_, __, ___) => Container(
+        height: 160,
+        color: Colors.grey.shade200,
+        child: const Icon(Icons.home, size: 40, color: Colors.grey),
       ),
     );
   }
@@ -331,83 +463,72 @@ class _DashboardPageState extends State<DashboardPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Gambar Kos
             // Gambar Kos + Tombol Love
-          Stack(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: Image.asset(
-                  kost['image'].toString(),
-                  width: double.infinity,
-                  height: 160,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => Container(
-                    height: 160,
-                    color: Colors.grey.shade200,
-                    child: const Icon(Icons.home, size: 40, color: Colors.grey),
-                  ),
+            Stack(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: _buildKostImage(kost['image'].toString()),
                 ),
-              ),
 
-              // Tombol Love Bulat Putih (Pojok Kanan Atas Foto)
-              Positioned(
-                top: 8,
-                right: 8,
-                child: Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(20),
-                    onTap: () {
-                      setState(() {
-                        kost['isFavorite'] = !(kost['isFavorite'] ?? false);
-                      });
+                // Tombol Love Bulat Putih (Pojok Kanan Atas Foto)
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: () {
+                        setState(() {
+                          kost['isFavorite'] = !(kost['isFavorite'] ?? false);
+                        });
 
-                      final bool isFavNow = kost['isFavorite'] ?? false;
-                      ScaffoldMessenger.of(context).clearSnackBars();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            isFavNow
-                                ? '${kost['name']} disimpan ke favorit'
-                                : '${kost['name']} dihapus dari favorit',
+                        final bool isFavNow = kost['isFavorite'] ?? false;
+                        ScaffoldMessenger.of(context).clearSnackBars();
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              isFavNow
+                                  ? '${kost['name']} disimpan ke favorit'
+                                  : '${kost['name']} dihapus dari favorit',
+                            ),
+                            duration: const Duration(seconds: 1),
+                            behavior: SnackBarBehavior.floating,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
                           ),
-                          duration: const Duration(seconds: 1),
-                          behavior: SnackBarBehavior.floating,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
+                        );
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.all(7),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.92),
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.18),
+                              blurRadius: 6,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
                         ),
-                      );
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.all(7),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.92),
-                        shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.18),
-                            blurRadius: 6,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: Icon(
-                        (kost['isFavorite'] ?? false)
-                            ? Icons.favorite
-                            : Icons.favorite_border,
-                        color: (kost['isFavorite'] ?? false)
-                            ? const Color(0xFFEF4444)
-                            : Colors.grey.shade600,
-                        size: 20,
+                        child: Icon(
+                          (kost['isFavorite'] ?? false)
+                              ? Icons.favorite
+                              : Icons.favorite_border,
+                          color: (kost['isFavorite'] ?? false)
+                              ? const Color(0xFFEF4444)
+                              : Colors.grey.shade600,
+                          size: 20,
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
             const SizedBox(height: 10),
 
             // Nama Kos & Badge Tipe
@@ -424,7 +545,8 @@ class _DashboardPageState extends State<DashboardPage> {
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(color: const Color(0xFF42A5F5)),
@@ -451,7 +573,8 @@ class _DashboardPageState extends State<DashboardPage> {
 
             // Harga Sewa (Menyesuaikan tab favorit atau reguler)
             Text(
-              (isFav ? (kost['favPrice'] ?? kost['price']) : kost['price']).toString(),
+              (isFav ? (kost['favPrice'] ?? kost['price']) : kost['price'])
+                  .toString(),
               style: const TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.bold,

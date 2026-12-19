@@ -1,12 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:firebase_core/firebase_core.dart';
 
+import 'firebase_options.dart';
 import 'halaman_awal.dart';
+import 'notification_service.dart';
 import 'splash_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Inisialisasi Firebase
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
+
+  // Inisialisasi Push Notification (FCM)
+  await NotificationService.init();
 
   // Aplikasi hanya portrait (sesuai desain 360x800).
   await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
@@ -45,7 +56,8 @@ class AyoKostApp extends StatelessWidget {
       ),
       // Alur: Splash -> Halaman Awal -> Login -> Dashboard
       home: const SplashScreen(
-        next: HalamanAwal()),
+        next: HalamanAwal(),
+      ),
     );
   }
 }

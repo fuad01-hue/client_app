@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'auth_service.dart';
 import 'halaman_login.dart';
 
 // ==========================================
@@ -132,15 +133,18 @@ class _HalamanDaftarState extends State<HalamanDaftar> {
                         value: _selectedGender,
                         hint: Text(
                           'Laki-laki / Perempuan',
-                          style: TextStyle(color: Colors.grey.shade400, fontSize: 13.5),
+                          style: TextStyle(
+                              color: Colors.grey.shade400, fontSize: 13.5),
                         ),
-                        icon: const Icon(Icons.keyboard_arrow_down, color: Colors.grey),
+                        icon: const Icon(Icons.keyboard_arrow_down,
+                            color: Colors.grey),
                         items: _genderOptions.map((gender) {
                           return DropdownMenuItem<String>(
                             value: gender,
                             child: Text(
                               gender,
-                              style: const TextStyle(fontSize: 14, color: Colors.black87),
+                              style: const TextStyle(
+                                  fontSize: 14, color: Colors.black87),
                             ),
                           );
                         }).toList(),
@@ -210,7 +214,8 @@ class _HalamanDaftarState extends State<HalamanDaftar> {
                       children: [
                         Text(
                           'Sudah punya akun AyoKost? ',
-                          style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
+                          style: TextStyle(
+                              fontSize: 12.5, color: Colors.grey.shade600),
                         ),
                         GestureDetector(
                           onTap: () => Navigator.pop(context),
@@ -272,7 +277,8 @@ class _HalamanDaftarState extends State<HalamanDaftar> {
         decoration: InputDecoration(
           hintText: hint,
           hintStyle: TextStyle(color: Colors.grey.shade400, fontSize: 13.5),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
             borderSide: BorderSide(color: Colors.grey.shade300),
@@ -316,6 +322,7 @@ class _HalamanDaftarEmailState extends State<HalamanDaftarEmail> {
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
   bool _isPasswordObscure = true;
+  bool _isLoading = false;
 
   @override
   void dispose() {
@@ -324,12 +331,42 @@ class _HalamanDaftarEmailState extends State<HalamanDaftarEmail> {
     super.dispose();
   }
 
-  void _prosesDaftar() {
+  Future<void> _prosesDaftar() async {
     FocusScope.of(context).unfocus();
 
-    if (_emailController.text.trim().isEmpty || _passwordController.text.isEmpty) {
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+
+    if (email.isEmpty || password.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Harap masukkan Email dan Kata Sandi')),
+      );
+      return;
+    }
+
+    setState(() => _isLoading = true);
+
+    // Panggil Firebase Auth + Sinkronisasi ke MySQL (ayokost_db)
+    final error = await AuthService.register(
+      name: widget.namaLengkap,
+      email: email,
+      password: password,
+      role: 'klien',
+      phone: widget.nomorTelepon,
+      address: widget.alamat,
+      gender: widget.jenisKelamin,
+    );
+
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+
+    if (error != null) {
+      ScaffoldMessenger.of(context).clearSnackBars();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error),
+          backgroundColor: Colors.redAccent,
+        ),
       );
       return;
     }
@@ -449,11 +486,14 @@ class _HalamanDaftarEmailState extends State<HalamanDaftarEmail> {
                     child: TextField(
                       controller: _emailController,
                       keyboardType: TextInputType.emailAddress,
-                      style: const TextStyle(fontSize: 14, color: Colors.black87),
+                      style:
+                          const TextStyle(fontSize: 14, color: Colors.black87),
                       decoration: InputDecoration(
                         hintText: 'Masukkan Email',
-                        hintStyle: TextStyle(color: Colors.grey.shade400, fontSize: 13.5),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                        hintStyle: TextStyle(
+                            color: Colors.grey.shade400, fontSize: 13.5),
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 14),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(10),
                           borderSide: BorderSide(color: Colors.grey.shade300),
@@ -464,7 +504,8 @@ class _HalamanDaftarEmailState extends State<HalamanDaftarEmail> {
                         ),
                         focusedBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(10),
-                          borderSide: const BorderSide(color: Color(0xFF2196F3), width: 1.5),
+                          borderSide: const BorderSide(
+                              color: Color(0xFF2196F3), width: 1.5),
                         ),
                       ),
                     ),
@@ -497,11 +538,14 @@ class _HalamanDaftarEmailState extends State<HalamanDaftarEmail> {
                     child: TextField(
                       controller: _passwordController,
                       obscureText: _isPasswordObscure,
-                      style: const TextStyle(fontSize: 14, color: Colors.black87),
+                      style:
+                          const TextStyle(fontSize: 14, color: Colors.black87),
                       decoration: InputDecoration(
                         hintText: 'Masukkan Kata Sandi',
-                        hintStyle: TextStyle(color: Colors.grey.shade400, fontSize: 13.5),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                        hintStyle: TextStyle(
+                            color: Colors.grey.shade400, fontSize: 13.5),
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 14),
                         suffixIcon: IconButton(
                           icon: Icon(
                             _isPasswordObscure
@@ -526,7 +570,8 @@ class _HalamanDaftarEmailState extends State<HalamanDaftarEmail> {
                         ),
                         focusedBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(10),
-                          borderSide: const BorderSide(color: Color(0xFF2196F3), width: 1.5),
+                          borderSide: const BorderSide(
+                              color: Color(0xFF2196F3), width: 1.5),
                         ),
                       ),
                     ),
@@ -539,7 +584,7 @@ class _HalamanDaftarEmailState extends State<HalamanDaftarEmail> {
                     width: double.infinity,
                     height: 48,
                     child: ElevatedButton(
-                      onPressed: _prosesDaftar,
+                      onPressed: _isLoading ? null : _prosesDaftar,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF2196F3),
                         elevation: 3,
@@ -548,14 +593,23 @@ class _HalamanDaftarEmailState extends State<HalamanDaftarEmail> {
                           borderRadius: BorderRadius.circular(10),
                         ),
                       ),
-                      child: const Text(
-                        'Daftar',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
-                        ),
-                      ),
+                      child: _isLoading
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                color: Colors.white,
+                                strokeWidth: 2.5,
+                              ),
+                            )
+                          : const Text(
+                              'Daftar',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white,
+                              ),
+                            ),
                     ),
                   ),
 
@@ -567,13 +621,15 @@ class _HalamanDaftarEmailState extends State<HalamanDaftarEmail> {
                       children: [
                         Text(
                           'Sudah punya akun AyoKost? ',
-                          style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
+                          style: TextStyle(
+                              fontSize: 12.5, color: Colors.grey.shade600),
                         ),
                         GestureDetector(
                           onTap: () {
                             Navigator.pushAndRemoveUntil(
                               context,
-                              MaterialPageRoute(builder: (context) => const HalamanLogin()),
+                              MaterialPageRoute(
+                                  builder: (context) => const HalamanLogin()),
                               (route) => false,
                             );
                           },

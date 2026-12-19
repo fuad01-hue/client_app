@@ -1,4 +1,8 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class EditProfilPage extends StatefulWidget {
   const EditProfilPage({super.key});
@@ -8,16 +12,75 @@ class EditProfilPage extends StatefulWidget {
 }
 
 class _EditProfilPageState extends State<EditProfilPage> {
-  final TextEditingController _namaController =
-      TextEditingController(text: 'Fuad Hidayahtullah');
-  final TextEditingController _emailController =
-      TextEditingController(text: 'fuadfigma@gmail.com');
-  final TextEditingController _noHpController =
-      TextEditingController(text: '081234567890');
+  final TextEditingController _namaController = TextEditingController();
+  final TextEditingController _emailController = TextEditingController();
+  final TextEditingController _noHpController = TextEditingController();
   final TextEditingController _alamatController =
       TextEditingController(text: 'Lhokseumawe');
 
   String _jenisKelamin = 'Laki-Laki';
+  String? _photoPath;
+  final ImagePicker _picker = ImagePicker();
+
+  @override
+  void initState() {
+    super.initState();
+    final user = FirebaseAuth.instance.currentUser;
+    _namaController.text = user?.displayName?.trim() ?? '';
+    _emailController.text = user?.email ?? '';
+    _noHpController.text = user?.phoneNumber?.trim() ?? '';
+    _loadLocalProfile();
+  }
+
+  Future<void> _loadLocalProfile() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    final savedName = prefs.getString('profile_name_${user.uid}');
+    final savedPhone = prefs.getString('profile_phone_${user.uid}');
+    final savedAddress = prefs.getString('profile_address_${user.uid}');
+    final savedGender = prefs.getString('profile_gender_${user.uid}');
+    final savedPhoto = prefs.getString('profile_photo_${user.uid}');
+    if (!mounted) return;
+    setState(() {
+      if (savedName != null && savedName.trim().isNotEmpty) {
+        _namaController.text = savedName.trim();
+      }
+      if (savedPhone != null && savedPhone.trim().isNotEmpty) {
+        _noHpController.text = savedPhone.trim();
+      }
+      if (savedAddress != null && savedAddress.trim().isNotEmpty) {
+        _alamatController.text = savedAddress.trim();
+      }
+      if (savedGender != null) {
+        _jenisKelamin = savedGender.toLowerCase().contains('perempuan')
+            ? 'Perempuan'
+            : 'Laki-Laki';
+      }
+      if (savedPhoto != null && savedPhoto.trim().isNotEmpty && File(savedPhoto).existsSync()) {
+        _photoPath = savedPhoto;
+      }
+    });
+  }
+
+  Future<void> _pilihFoto(ImageSource source) async {
+    try {
+      final picked = await _picker.pickImage(source: source, imageQuality: 80);
+      if (picked == null) return;
+      final user = FirebaseAuth.instance.currentUser;
+      if (user != null) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('profile_photo_${user.uid}', picked.path);
+      }
+      if (!mounted) return;
+      setState(() {
+        _photoPath = picked.path;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      _tampilNotif('Gagal memilih foto: $e');
+    }
+  }
 
   @override
   void dispose() {
@@ -28,7 +91,26 @@ class _EditProfilPageState extends State<EditProfilPage> {
     super.dispose();
   }
 
-  void _simpanProfil() {
+  Future<void> _simpanProfil() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user != null) {
+      final namaBaru = _namaController.text.trim();
+      final prefs = await SharedPreferences.getInstance();
+      if (namaBaru.isNotEmpty) {
+        await prefs.setString('profile_name_${user.uid}', namaBaru);
+        try {
+          await user.updateDisplayName(namaBaru);
+          await user.reload();
+        } catch (_) {}
+      }
+      await prefs.setString('profile_phone_${user.uid}', _noHpController.text.trim());
+      await prefs.setString('profile_address_${user.uid}', _alamatController.text.trim());
+      await prefs.setString('profile_gender_${user.uid}', _jenisKelamin);
+      if (_photoPath != null && _photoPath!.trim().isNotEmpty) {
+        await prefs.setString('profile_photo_${user.uid}', _photoPath!);
+      }
+    }
+    if (!mounted) return;
     ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -39,7 +121,7 @@ class _EditProfilPageState extends State<EditProfilPage> {
         duration: const Duration(seconds: 2),
       ),
     );
-    Navigator.pop(context);
+    Navigator.pop(context, true);
   }
 
   // ==========================================
@@ -75,7 +157,7 @@ class _EditProfilPageState extends State<EditProfilPage> {
                 title: 'Ambil Foto',
                 onTap: () {
                   Navigator.pop(ctx);
-                  _tampilNotif('Membuka kamera...');
+                  _pilihFoto(ImageSource.camera);
                 },
               ),
               const SizedBox(height: 10),
@@ -86,7 +168,7 @@ class _EditProfilPageState extends State<EditProfilPage> {
                 title: 'Pilih Foto',
                 onTap: () {
                   Navigator.pop(ctx);
-                  _tampilNotif('Membuka galeri...');
+                  _pilihFoto(ImageSource.gallery);
                 },
               ),
               const SizedBox(height: 16),
@@ -270,10 +352,11 @@ class _EditProfilPageState extends State<EditProfilPage> {
                               ),
                             ],
                           ),
-                          child: const CircleAvatar(
+                          child: CircleAvatar(
                             radius: 46,
-                            backgroundImage:
-                                AssetImage('assets/foto_profile_1.png'),
+                            backgroundImage: _photoPath != null
+                                ? FileImage(File(_photoPath!)) as ImageProvider
+                                : const AssetImage('assets/foto_profile_1.png'),
                           ),
                         ),
 
