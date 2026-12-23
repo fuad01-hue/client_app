@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'api_config.dart';
 import 'detail_page.dart';
 
 class SearchPage extends StatefulWidget {
@@ -16,45 +19,149 @@ class _SearchPageState extends State<SearchPage> {
   String _query = '';
   bool _showResults = false;
 
-  // Data master kos lengkap dengan tipe data eksplisit
-  final List<Map<String, dynamic>> _masterKosts = const [
-    {
-      'name': 'Kost Mahogani',
-      'location': 'Kota Lhokseumawe',
-      'addressDetail': 'Jalan Medan-Banda Aceh,\nAceh, Indonesia',
-      'price': 'Rp. 500.000,00 / Bulan',
-      'type': 'Laki - Laki',
-      'image': 'assets/Kost-Mahogani.png',
-      'isFavorite': true,
-    },
-    {
-      'name': 'Kost Mahogani 2',
-      'location': 'Kota Lhokseumawe',
-      'addressDetail': 'Jalan Medan-Banda Aceh,\nAceh, Indonesia',
-      'price': 'Rp. 500.000,00 / Bulan',
-      'type': 'Laki - Laki',
-      'image': 'assets/Kost-Mahogani.png',
-      'isFavorite': true,
-    },
-    {
-      'name': 'Kost Meranti',
-      'location': 'Kota Lhokseumawe',
-      'addressDetail': 'Jalan Medan-Banda Aceh,\nAceh, Indonesia',
-      'price': 'Rp. 500.000,00 / Bulan',
-      'type': 'Perempuan',
-      'image': 'assets/Kost-meranti.png',
-      'isFavorite': true,
-    },
-    {
-      'name': 'Kost Mahonti',
-      'location': 'Kota Lhokseumawe',
-      'addressDetail': 'Jalan Medan-Banda Aceh,\nAceh, Indonesia',
-      'price': 'Rp. 700.000,00 / Bulan',
-      'type': 'Campur',
-      'image': 'assets/Kost-mahonti.png',
-      'isFavorite': false,
-    },
-  ];
+  List<Map<String, dynamic>> _masterKosts = [];
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchKosts();
+  }
+
+  Future<void> _fetchKosts() async {
+    setState(() => _isLoading = true);
+    try {
+      final response = await http
+          .get(
+            Uri.parse('${ApiConfig.baseUrl}/kosts'),
+            headers: const {'Accept': 'application/json'},
+          )
+          .timeout(const Duration(seconds: 5));
+
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        final List rawList =
+            decoded is List ? decoded : (decoded['data'] as List? ?? []);
+
+        if (mounted) {
+          setState(() {
+            _masterKosts = rawList.map((item) {
+              final map = Map<String, dynamic>.from(item as Map);
+              final name = (map['name'] ?? 'Tanpa Nama').toString();
+
+              final rawPrice = int.tryParse(
+                    (map['price_per_month'] ?? map['price'] ?? '0').toString(),
+                  ) ??
+                  0;
+              final formattedPrice =
+                  'Rp. ${rawPrice.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.')},00 / Bulan';
+
+              String fallbackImage = 'assets/Kost-meranti.png';
+              if (name.toLowerCase().contains('mahogani')) {
+                fallbackImage = 'assets/Kost-Mahogani.png';
+              } else if (name.toLowerCase().contains('mahonti')) {
+                fallbackImage = 'assets/Kost-mahonti.png';
+              }
+
+              final apiImage = map['image_url']?.toString();
+              final imagePath = (apiImage != null && apiImage.isNotEmpty)
+                  ? apiImage
+                  : fallbackImage;
+
+              final rawCity = map['city']?.toString().trim() ?? '';
+              final rawAddress = map['address']?.toString().trim() ?? '';
+              final location = rawCity.isNotEmpty
+                  ? rawCity
+                  : (rawAddress.isNotEmpty ? rawAddress : 'Kota Lhokseumawe');
+
+              final addressDetail = (rawCity.isNotEmpty &&
+                      rawAddress.isNotEmpty &&
+                      rawCity.toLowerCase() != rawAddress.toLowerCase())
+                  ? '$rawCity\n$rawAddress'
+                  : (rawAddress.isNotEmpty ? rawAddress : location);
+
+              final rawDescription = map['description']?.toString() ?? '';
+              final kostType = _resolveKostType(
+                map['type'] ?? map['tipe'] ?? map['gender'] ?? map['category'],
+                description: rawDescription,
+              );
+
+              return {
+                'id': map['id'],
+                'name': name,
+                'location': location,
+                'address': rawAddress,
+                'addressDetail': addressDetail,
+                'price': formattedPrice,
+                'favPrice': formattedPrice,
+                'price_per_month': rawPrice,
+                'type': kostType,
+                'image': imagePath,
+                'facilities': map['facilities'] ?? '',
+                'description': rawDescription,
+                'available_rooms': map['available_rooms'] ?? '0',
+                'total_rooms': map['total_rooms'] ?? '0',
+                'isFavorite': map['isFavorite'] == true ||
+                    map['is_favorite'] == 1 ||
+                    map['is_favorite'] == true,
+              };
+            }).toList();
+          });
+        }
+      }
+    } catch (_) {
+      // Biarkan daftar kosong jika gagal mengambil dari API
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  String _resolveKostType(dynamic rawType, {String description = ''}) {
+    final candidate = rawType?.toString().trim() ?? '';
+    if (candidate.isNotEmpty) {
+      return _normalizeCategoryLabel(candidate);
+    }
+
+    final desc = description.toLowerCase();
+    if (desc.contains('laki-laki') ||
+        desc.contains('laki - laki') ||
+        desc.contains('laki laki') ||
+        desc.contains('putra')) {
+      return 'Laki - Laki';
+    }
+    if (desc.contains('perempuan') || desc.contains('putri')) {
+      return 'Perempuan';
+    }
+    if (desc.contains('campur')) {
+      return 'Campur';
+    }
+    return '';
+  }
+
+  String _normalizeCategoryLabel(String value) {
+    final normalized =
+        value.toLowerCase().replaceAll(RegExp(r'[\s\-_]+'), '');
+    if (normalized == 'lakilaki' || normalized == 'putra') {
+      return 'Laki - Laki';
+    }
+    if (normalized == 'perempuan' || normalized == 'putri') {
+      return 'Perempuan';
+    }
+    if (normalized == 'campur') {
+      return 'Campur';
+    }
+    return value.trim();
+  }
+
+  void _bukaDetailKost(Map<String, dynamic> kost) {
+    _focusNode.unfocus();
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => DetailPage(kostData: kost),
+      ),
+    );
+  }
 
   @override
   void dispose() {
@@ -93,9 +200,17 @@ class _SearchPageState extends State<SearchPage> {
     final filteredList = _masterKosts.where((kost) {
       final name = kost['name'].toString().toLowerCase();
       final loc = kost['location'].toString().toLowerCase();
+      final addr = (kost['address'] ?? '').toString().toLowerCase();
+      final type = kost['type'].toString().toLowerCase();
+      final normalizedType = type.replaceAll(RegExp(r'[\s\-_]+'), '');
       final q = _query.toLowerCase().trim();
+      final normalizedQ = q.replaceAll(RegExp(r'[\s\-_]+'), '');
       if (q.isEmpty) return true;
-      return name.contains(q) || loc.contains(q);
+      return name.contains(q) ||
+          loc.contains(q) ||
+          addr.contains(q) ||
+          type.contains(q) ||
+          (normalizedQ.isNotEmpty && normalizedType.contains(normalizedQ));
     }).toList();
 
     return Scaffold(
@@ -280,22 +395,44 @@ class _SearchPageState extends State<SearchPage> {
                           children: [
                             ClipRRect(
                               borderRadius: BorderRadius.circular(12),
-                              child: Image.asset(
-                                kost['image'].toString(),
-                                height: 155,
-                                width: double.infinity,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => Container(
-                                  height: 155,
-                                  color: Colors.grey.shade300,
-                                  alignment: Alignment.center,
-                                  child: const Icon(
-                                    Icons.home_work_outlined,
-                                    size: 40,
-                                    color: Colors.grey,
-                                  ),
-                                ),
-                              ),
+                              child: kost['image']
+                                          .toString()
+                                          .startsWith('http://') ||
+                                      kost['image']
+                                          .toString()
+                                          .startsWith('https://')
+                                  ? Image.network(
+                                      kost['image'].toString(),
+                                      height: 155,
+                                      width: double.infinity,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, __, ___) => Container(
+                                        height: 155,
+                                        color: Colors.grey.shade300,
+                                        alignment: Alignment.center,
+                                        child: const Icon(
+                                          Icons.home_work_outlined,
+                                          size: 40,
+                                          color: Colors.grey,
+                                        ),
+                                      ),
+                                    )
+                                  : Image.asset(
+                                      kost['image'].toString(),
+                                      height: 155,
+                                      width: double.infinity,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, __, ___) => Container(
+                                        height: 155,
+                                        color: Colors.grey.shade300,
+                                        alignment: Alignment.center,
+                                        child: const Icon(
+                                          Icons.home_work_outlined,
+                                          size: 40,
+                                          color: Colors.grey,
+                                        ),
+                                      ),
+                                    ),
                             ),
                             const SizedBox(height: 10),
                             Row(
@@ -377,17 +514,21 @@ class _SearchPageState extends State<SearchPage> {
           ),
         ),
         Expanded(
-          child: suggestions.isEmpty
-              ? Center(
-                  child: Text(
-                    'Kos "$_query" tidak ditemukan',
-                    style: TextStyle(
-                      color: Colors.grey.shade500,
-                      fontSize: 13,
-                    ),
-                  ),
-                )
-              : SingleChildScrollView(
+          child: _isLoading
+              ? const Center(child: CircularProgressIndicator())
+              : suggestions.isEmpty
+                  ? Center(
+                      child: Text(
+                        _query.trim().isEmpty
+                            ? 'Belum ada data kost'
+                            : 'Kos "$_query" tidak ditemukan',
+                        style: TextStyle(
+                          color: Colors.grey.shade500,
+                          fontSize: 13,
+                        ),
+                      ),
+                    )
+                  : SingleChildScrollView(
                   physics: const BouncingScrollPhysics(),
                   padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
                   child: Container(
@@ -420,8 +561,6 @@ class _SearchPageState extends State<SearchPage> {
                       itemBuilder: (context, index) {
                         final kost = suggestions[index];
                         final String namaKos = kost['name'].toString();
-                        final bool isMatched = _query.isNotEmpty &&
-                            namaKos.toLowerCase().contains(_query.toLowerCase().trim());
 
                         return InkWell(
                           borderRadius: index == 0
@@ -429,7 +568,7 @@ class _SearchPageState extends State<SearchPage> {
                               : index == suggestions.length - 1
                                   ? const BorderRadius.vertical(bottom: Radius.circular(16))
                                   : BorderRadius.zero,
-                          onTap: () => _jalankanPencarian(namaKos),
+                          onTap: () => _bukaDetailKost(kost),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 14,
@@ -457,12 +596,10 @@ class _SearchPageState extends State<SearchPage> {
                                     children: [
                                       Text(
                                         namaKos,
-                                        style: TextStyle(
+                                        style: const TextStyle(
                                           fontSize: 14,
                                           fontWeight: FontWeight.bold,
-                                          color: isMatched
-                                              ? const Color(0xFF1E88E5)
-                                              : Colors.black87,
+                                          color: Colors.black87,
                                         ),
                                       ),
                                       const SizedBox(height: 3),
@@ -484,7 +621,7 @@ class _SearchPageState extends State<SearchPage> {
                                     size: 18,
                                     color: Colors.grey.shade400,
                                   ),
-                                  onPressed: () => _jalankanPencarian(namaKos),
+                                  onPressed: () => _bukaDetailKost(kost),
                                 ),
                               ],
                             ),

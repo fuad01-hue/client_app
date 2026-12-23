@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -21,6 +23,18 @@ class AuthService {
   static String currentRole = 'klien';
   static String? authToken;
 
+  // Status sinkronisasi backend Laravel terakhir
+  static bool isBackendSynced = false;
+  static String? lastSyncWarning;
+
+  /// Mencoba ulang sinkronisasi akun Firebase yang sedang login ke backend Laravel.
+  /// Mengembalikan `null` jika berhasil, atau pesan error jika masih gagal.
+  static Future<String?> retrySyncToBackend({String role = 'klien'}) async {
+    final user = _auth.currentUser;
+    if (user == null) return 'Pengguna belum login.';
+    return _syncToBackend(user, role: role);
+  }
+
   /// Sinkronisasi akun Firebase ke backend Laravel (`/api/auth/firebase-sync`)
   static Future<String?> _syncToBackend(
     User user, {
@@ -30,6 +44,8 @@ class AuthService {
     String? address,
     String? gender,
   }) async {
+    final sw = Stopwatch()..start();
+    final url = Uri.parse('$baseUrl/auth/firebase-sync');
     try {
       String? fcmToken;
       try {
@@ -38,9 +54,13 @@ class AuthService {
         fcmToken = '';
       }
 
+      debugPrint(
+        '[AuthSync] POST $url (timeout: ${ApiConfig.timeout.inSeconds}s)',
+      );
+
       final response = await http
           .post(
-            Uri.parse('$baseUrl/auth/firebase-sync'),
+            url,
             headers: {
               'Content-Type': 'application/json',
               'Accept': 'application/json',
@@ -59,7 +79,12 @@ class AuthService {
               if (gender != null) 'gender': gender,
             }),
           )
-          .timeout(const Duration(seconds: 5));
+          .timeout(ApiConfig.timeout);
+
+      sw.stop();
+      debugPrint(
+        '[AuthSync] statusCode=${response.statusCode} duration=${sw.elapsedMilliseconds}ms',
+      );
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -70,13 +95,36 @@ class AuthService {
           currentRole = userMap?['role']?.toString() ??
               data['role']?.toString() ??
               role;
+          isBackendSynced = true;
+          lastSyncWarning = null;
           return null; // berhasil
         }
-        return data['message']?.toString() ?? 'Gagal sinkron ke database';
+        isBackendSynced = false;
+        final msg = data['message']?.toString() ?? 'Gagal sinkron ke database';
+        lastSyncWarning = msg;
+        return msg;
       }
-      return 'Server error (HTTP ${response.statusCode})';
+      isBackendSynced = false;
+      final msg = 'Server error (HTTP ${response.statusCode})';
+      lastSyncWarning = msg;
+      return msg;
+    } on TimeoutException catch (e) {
+      sw.stop();
+      debugPrint(
+        '[AuthSync] TIMEOUT after ${sw.elapsedMilliseconds}ms: $e',
+      );
+      isBackendSynced = false;
+      lastSyncWarning =
+          'Sinkronisasi ke server timeout (${ApiConfig.timeout.inSeconds}d).';
+      return lastSyncWarning;
     } catch (e) {
-      return 'Tidak dapat terhubung ke server Laravel: $e';
+      sw.stop();
+      debugPrint(
+        '[AuthSync] ERROR after ${sw.elapsedMilliseconds}ms: $e',
+      );
+      isBackendSynced = false;
+      lastSyncWarning = 'Tidak dapat terhubung ke server Laravel: $e';
+      return lastSyncWarning;
     }
   }
 
@@ -88,7 +136,11 @@ class AuthService {
         email: email.trim(),
         password: password.trim(),
       );
-      return await _syncToBackend(cred.user!);
+      await _syncToBackend(cred.user!);
+      // Firebase Auth sudah berhasil; jika sync Laravel gagal/timeout,
+      // simpan di lastSyncWarning agar UI bisa memberi opsi coba ulang
+      // tanpa memblokir alur masuk total.
+      return null;
     } on FirebaseAuthException catch (e) {
       switch (e.code) {
         case 'user-not-found':
@@ -181,7 +233,8 @@ class AuthService {
       );
 
       final cred = await _auth.signInWithCredential(credential);
-      return await _syncToBackend(cred.user!, role: role);
+      await _syncToBackend(cred.user!, role: role);
+      return null;
     } on FirebaseAuthException catch (e) {
       return e.message ?? 'Login Google gagal';
     } catch (e) {

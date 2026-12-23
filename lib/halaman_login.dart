@@ -107,11 +107,16 @@ class _HalamanLoginState extends State<HalamanLogin> {
     }
 
     setState(() => _loading = false);
+    final warning = AuthService.lastSyncWarning;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const MainScreen()),
       (route) => false,
     );
-    tampilNotif(context, 'Berhasil Masuk');
+    if (warning != null) {
+      _tampilNotifSyncGagal(context, warning);
+    } else {
+      tampilNotif(context, 'Berhasil Masuk');
+    }
   }
 
   Future<void> _masukGoogle() async {
@@ -135,11 +140,51 @@ class _HalamanLoginState extends State<HalamanLogin> {
     }
 
     setState(() => _loading = false);
+    final warning = AuthService.lastSyncWarning;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const MainScreen()),
       (route) => false,
     );
-    tampilNotif(context, 'Berhasil Masuk');
+    if (warning != null) {
+      _tampilNotifSyncGagal(context, warning);
+    } else {
+      tampilNotif(context, 'Berhasil Masuk');
+    }
+  }
+
+  void _tampilNotifSyncGagal(BuildContext context, String warning) {
+    final m = ScaffoldMessenger.of(context);
+    m.hideCurrentSnackBar();
+    m.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: Colors.white,
+        elevation: 6,
+        duration: const Duration(seconds: 6),
+        margin: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        content: Text(
+          'Masuk berhasil, namun $warning',
+          style: GoogleFonts.poppins(
+            color: Colors.black87,
+            fontSize: 12,
+          ),
+        ),
+        action: SnackBarAction(
+          label: 'Coba Lagi',
+          textColor: _kBiruLink,
+          onPressed: () async {
+            final err = await AuthService.retrySyncToBackend();
+            if (!context.mounted) return;
+            if (err == null) {
+              tampilNotif(context, 'Sinkronisasi Berhasil');
+            } else {
+              _tampilNotifSyncGagal(context, err);
+            }
+          },
+        ),
+      ),
+    );
   }
 
   @override

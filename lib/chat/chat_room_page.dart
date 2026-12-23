@@ -1,7 +1,14 @@
 import 'dart:async';
+import 'dart:io';
+
+import 'package:audioplayers/audioplayers.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
+
 import '../services/chat_service.dart';
 import 'call_page.dart';
 
@@ -32,10 +39,89 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   final ScrollController _scrollController = ScrollController();
   final ChatService _chatService = ChatService();
 
+  // Voice note recorder & player
+  final AudioRecorder _audioRecorder = AudioRecorder();
+  final AudioPlayer _audioPlayer = AudioPlayer();
+
   bool _isSending = false;
+
+  // State rekaman
+  bool _isRecording = false;
+  bool _isUploadingVoice = false;
+  int _recordDurationSec = 0;
+  Timer? _recordTimer;
+  String? _currentRecordingPath;
+
+  // State pemutaran (hanya 1 VN bersamaan)
+  String? _playingMessageId;
+  bool _isPlaying = false;
+  bool _isLoadingAudio = false;
+  Duration _currentPosition = Duration.zero;
+  Duration _currentDuration = Duration.zero;
+
+  StreamSubscription<PlayerState>? _playerStateSub;
+  StreamSubscription<Duration>? _positionSub;
+  StreamSubscription<Duration>? _durationSub;
+  StreamSubscription<void>? _completeSub;
+  StreamSubscription<String>? _logSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _playerStateSub = _audioPlayer.onPlayerStateChanged.listen((state) {
+      if (!mounted) return;
+      debugPrint('[VoicePlayer] state=$state');
+      setState(() {
+        _isPlaying = state == PlayerState.playing;
+        if (state == PlayerState.playing ||
+            state == PlayerState.paused ||
+            state == PlayerState.stopped ||
+            state == PlayerState.completed) {
+          _isLoadingAudio = false;
+        }
+      });
+    });
+
+    _positionSub = _audioPlayer.onPositionChanged.listen((position) {
+      if (!mounted) return;
+      setState(() {
+        _currentPosition = position;
+      });
+    });
+
+    _durationSub = _audioPlayer.onDurationChanged.listen((duration) {
+      if (!mounted) return;
+      setState(() {
+        _currentDuration = duration;
+      });
+    });
+
+    _completeSub = _audioPlayer.onPlayerComplete.listen((_) {
+      if (!mounted) return;
+      debugPrint('[VoicePlayer] completed');
+      setState(() {
+        _isPlaying = false;
+        _isLoadingAudio = false;
+        _currentPosition = Duration.zero;
+        _playingMessageId = null;
+      });
+    });
+
+    _logSub = _audioPlayer.onLog.listen((message) {
+      debugPrint('[VoicePlayer][LOG] $message');
+    });
+  }
 
   @override
   void dispose() {
+    _recordTimer?.cancel();
+    _playerStateSub?.cancel();
+    _positionSub?.cancel();
+    _durationSub?.cancel();
+    _completeSub?.cancel();
+    _logSub?.cancel();
+    _audioRecorder.dispose();
+    _audioPlayer.dispose();
     _textController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -60,6 +146,311 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     }
     final now = TimeOfDay.now();
     return '${now.hour.toString().padLeft(2, '0')}.${now.minute.toString().padLeft(2, '0')}';
+  }
+
+  String _formatDuration(int totalSeconds) {
+    final safeSeconds = totalSeconds < 0 ? 0 : totalSeconds;
+    final minutes = (safeSeconds ~/ 60).toString().padLeft(2, '0');
+    final seconds = (safeSeconds % 60).toString().padLeft(2, '0');
+    return '$minutes:$seconds';
+  }
+
+  Future<void> _deleteTempFile(String? path) async {
+    if (path == null || path.isEmpty) return;
+    try {
+      final file = File(path);
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (_) {
+      // Abaikan error hapus file sementara
+    }
+  }
+
+  Future<void> _mulaiRekam() async {
+    if (_isRecording || _isUploadingVoice || _isSending) return;
+
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Silakan login terlebih dahulu.')),
+      );
+      return;
+    }
+
+    try {
+      final hasPermission = await _audioRecorder.hasPermission();
+      if (!hasPermission) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Izin mikrofon ditolak. Aktifkan di pengaturan.'),
+          ),
+        );
+        return;
+      }
+
+      // Hentikan audio yang sedang diputar saat mulai merekam
+      if (_playingMessageId != null) {
+        await _audioPlayer.stop();
+        if (mounted) {
+          setState(() {
+            _playingMessageId = null;
+            _isPlaying = false;
+            _currentPosition = Duration.zero;
+          });
+        }
+      }
+
+      final tempDir = await getTemporaryDirectory();
+      final filePath =
+          '${tempDir.path}/vn_${DateTime.now().millisecondsSinceEpoch}.m4a';
+
+      await _audioRecorder.start(
+        const RecordConfig(
+          encoder: AudioEncoder.aacLc,
+          bitRate: 128000,
+          sampleRate: 44100,
+        ),
+        path: filePath,
+      );
+
+      _currentRecordingPath = filePath;
+      _recordDurationSec = 0;
+
+      _recordTimer?.cancel();
+      _recordTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) return;
+        setState(() {
+          _recordDurationSec++;
+        });
+      });
+
+      if (mounted) {
+        setState(() {
+          _isRecording = true;
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal memulai rekaman: $e')),
+      );
+    }
+  }
+
+  Future<void> _batalRekam() async {
+    _recordTimer?.cancel();
+    _recordTimer = null;
+
+    String? pathToDelete = _currentRecordingPath;
+    try {
+      if (await _audioRecorder.isRecording()) {
+        final stoppedPath = await _audioRecorder.stop();
+        pathToDelete = stoppedPath ?? pathToDelete;
+      }
+    } catch (_) {
+      // Abaikan error stop saat batal
+    } finally {
+      await _deleteTempFile(pathToDelete);
+      _currentRecordingPath = null;
+      if (mounted) {
+        setState(() {
+          _isRecording = false;
+          _recordDurationSec = 0;
+        });
+      }
+    }
+  }
+
+  Future<void> _kirimVoiceNote() async {
+    if (!_isRecording || _isUploadingVoice) return;
+
+    final durationSec = _recordDurationSec;
+    if (durationSec < 1) {
+      ScaffoldMessenger.of(context).clearSnackBars();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Durasi rekaman minimal 1 detik.'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+
+    _recordTimer?.cancel();
+    _recordTimer = null;
+
+    setState(() {
+      _isUploadingVoice = true;
+      _isRecording = false;
+    });
+
+    String? filePath = _currentRecordingPath;
+    try {
+      final stoppedPath = await _audioRecorder.stop();
+      filePath = stoppedPath ?? filePath;
+
+      if (filePath == null || filePath.isEmpty) {
+        throw Exception('File rekaman tidak ditemukan.');
+      }
+
+      final uploadResult = await _chatService.uploadVoiceNote(filePath);
+      final audioPath = uploadResult['audioPath'] ?? '';
+      final audioUrl = uploadResult['audioUrl'] ?? '';
+
+      await _chatService.sendVoiceMessage(
+        chatRoomId: widget.chatRoomId,
+        kostId: widget.kostId,
+        kostName: widget.kostName,
+        audioPath: audioPath,
+        audioUrl: audioUrl,
+        durationSec: durationSec,
+        ownerId: widget.ownerId,
+      );
+
+      _scrollToBottom();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal mengirim voice note: $e')),
+      );
+    } finally {
+      await _deleteTempFile(filePath);
+      _currentRecordingPath = null;
+      if (mounted) {
+        setState(() {
+          _isUploadingVoice = false;
+          _recordDurationSec = 0;
+        });
+      }
+    }
+  }
+
+  Future<void> _togglePlayVoice({
+    required String messageId,
+    String? audioPath,
+    String? audioUrl,
+    required int durationSec,
+  }) async {
+    final resolvedUrl = ChatService.resolveAudioUrl(
+      audioPath: audioPath,
+      audioUrl: audioUrl,
+    );
+    if (resolvedUrl == null || resolvedUrl.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('URL audio tidak tersedia.')),
+      );
+      return;
+    }
+
+    try {
+      if (_playingMessageId == messageId) {
+        if (_isPlaying) {
+          await _audioPlayer.pause();
+        } else {
+          await _audioPlayer.resume();
+        }
+        return;
+      }
+
+      // Hentikan audio sebelumnya agar hanya 1 VN diputar bersamaan
+      await _audioPlayer.stop();
+      if (mounted) {
+        setState(() {
+          _playingMessageId = messageId;
+          _isLoadingAudio = true;
+          _isPlaying = false;
+          _currentPosition = Duration.zero;
+          _currentDuration = Duration(seconds: durationSec);
+        });
+      }
+
+      // Download-then-play ke temporary directory pakai http.Client timeout 12 detik
+      final tempDir = await getTemporaryDirectory();
+      final localPath = '${tempDir.path}/vn_play_$messageId.m4a';
+      final localFile = File(localPath);
+
+      if (!await localFile.exists() || await localFile.length() == 0) {
+        final client = http.Client();
+        try {
+          debugPrint('[VoicePlayer] Downloading URL: $resolvedUrl');
+          final response = await client
+              .get(Uri.parse(resolvedUrl))
+              .timeout(const Duration(seconds: 12));
+          debugPrint(
+            '[VoicePlayer] Download statusCode=${response.statusCode} bytes=${response.bodyBytes.length} url=$resolvedUrl',
+          );
+
+          if (response.statusCode != 200 || response.bodyBytes.isEmpty) {
+            if (!mounted) return;
+            setState(() {
+              _isLoadingAudio = false;
+              _isPlaying = false;
+              _playingMessageId = null;
+            });
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  response.statusCode != 200
+                      ? 'Gagal mengunduh voice note (HTTP ${response.statusCode}).'
+                      : 'File voice note kosong atau rusak.',
+                ),
+                duration: const Duration(seconds: 3),
+              ),
+            );
+            return;
+          }
+
+          await localFile.writeAsBytes(response.bodyBytes, flush: true);
+        } finally {
+          client.close();
+        }
+      }
+
+      if (!await localFile.exists() || await localFile.length() == 0) {
+        if (!mounted) return;
+        setState(() {
+          _isLoadingAudio = false;
+          _isPlaying = false;
+          _playingMessageId = null;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('File voice note tidak valid.'),
+            duration: Duration(seconds: 3),
+          ),
+        );
+        return;
+      }
+
+      await _audioPlayer.play(DeviceFileSource(localPath));
+      if (mounted) {
+        setState(() {
+          _isPlaying = true;
+          _isLoadingAudio = false;
+        });
+      }
+    } catch (e) {
+      debugPrint('[VoicePlayer] Playback error: $e');
+      if (!mounted) return;
+      setState(() {
+        _isPlaying = false;
+        _playingMessageId = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal memutar voice note: $e'),
+          duration: const Duration(seconds: 3),
+        ),
+      );
+    } finally {
+      if (mounted && _isLoadingAudio) {
+        setState(() {
+          _isLoadingAudio = false;
+        });
+      }
+    }
   }
 
   // Kirim Pesan Teks ke Cloud Firestore
@@ -248,8 +639,28 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                   physics: const BouncingScrollPhysics(),
                   itemCount: docs.length,
                   itemBuilder: (context, index) {
-                    final msg = docs[index].data();
+                    final doc = docs[index];
+                    final msg = doc.data();
                     final bool isMe = msg['senderId'] == currentUid;
+                    final String type = (msg['type'] ?? 'text').toString();
+
+                    if (type == 'voice') {
+                      final int durationSec = msg['durationSec'] is int
+                          ? msg['durationSec'] as int
+                          : int.tryParse('${msg['durationSec'] ?? 0}') ?? 0;
+                      return Align(
+                        alignment:
+                            isMe ? Alignment.centerRight : Alignment.centerLeft,
+                        child: _buildVoiceBubble(
+                          messageId: doc.id,
+                          audioPath: msg['audioPath']?.toString(),
+                          audioUrl: msg['audioUrl']?.toString(),
+                          durationSec: durationSec,
+                          time: _formatTime(msg['timestamp']),
+                          isMe: isMe,
+                        ),
+                      );
+                    }
 
                     return Align(
                       alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
@@ -283,7 +694,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 ),
               ],
             ),
-            child: _buildNormalInputBar(),
+            child: _isRecording
+                ? _buildRecordingBar()
+                : _isUploadingVoice
+                    ? _buildUploadingBar()
+                    : _buildNormalInputBar(),
           ),
         ],
       ),
@@ -380,6 +795,231 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     );
   }
 
+  // Gelembung Pesan Voice Note (Biru untuk pengirim, Putih untuk penerima)
+  Widget _buildVoiceBubble({
+    required String messageId,
+    String? audioPath,
+    String? audioUrl,
+    required int durationSec,
+    required String time,
+    required bool isMe,
+  }) {
+    final bool isActive = _playingMessageId == messageId;
+    final bool isCurrentlyPlaying = isActive && _isPlaying;
+    final bool isCurrentlyLoading = isActive && _isLoadingAudio;
+
+    final int totalSec = isActive && _currentDuration.inSeconds > 0
+        ? _currentDuration.inSeconds
+        : durationSec;
+    final double progress = (isActive && totalSec > 0)
+        ? (_currentPosition.inMilliseconds / (totalSec * 1000)).clamp(0.0, 1.0)
+        : 0.0;
+
+    final String displayedDuration = isActive && _currentPosition.inSeconds > 0
+        ? _formatDuration(_currentPosition.inSeconds)
+        : _formatDuration(durationSec);
+
+    final Color bubbleColor = isMe ? const Color(0xFF4CA0FF) : Colors.white;
+    final Color primaryFg = isMe ? Colors.white : const Color(0xFF1E88E5);
+    final Color mutedFg = isMe ? Colors.white70 : Colors.grey;
+    final Color inactiveBar = isMe ? Colors.white38 : Colors.blue.shade100;
+
+    const List<double> waveformHeights = [
+      8, 14, 10, 18, 22, 12, 16, 20, 10, 15, 22, 14, 9, 17, 13, 19, 11, 16, 8, 14,
+    ];
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      constraints: BoxConstraints(
+        maxWidth: MediaQuery.of(context).size.width * 0.75,
+        minWidth: 210,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: bubbleColor,
+        borderRadius: BorderRadius.only(
+          topLeft: const Radius.circular(16),
+          topRight: const Radius.circular(16),
+          bottomLeft: isMe ? const Radius.circular(16) : Radius.zero,
+          bottomRight: isMe ? Radius.zero : const Radius.circular(16),
+        ),
+        boxShadow: isMe
+            ? []
+            : [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.05),
+                  blurRadius: 5,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+      ),
+      child: Column(
+        crossAxisAlignment:
+            isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              GestureDetector(
+                onTap: () => _togglePlayVoice(
+                  messageId: messageId,
+                  audioPath: audioPath,
+                  audioUrl: audioUrl,
+                  durationSec: durationSec,
+                ),
+                child: Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: isMe ? Colors.white : const Color(0xFF4CA0FF),
+                    shape: BoxShape.circle,
+                  ),
+                  child: isCurrentlyLoading
+                      ? Padding(
+                          padding: const EdgeInsets.all(9),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: isMe ? const Color(0xFF4CA0FF) : Colors.white,
+                          ),
+                        )
+                      : Icon(
+                          isCurrentlyPlaying
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          color: isMe ? const Color(0xFF4CA0FF) : Colors.white,
+                          size: 22,
+                        ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: List.generate(waveformHeights.length, (i) {
+                        final barRatio = (i + 1) / waveformHeights.length;
+                        final isPlayed = progress > 0 && barRatio <= progress;
+                        return Container(
+                          width: 3,
+                          height: waveformHeights[i],
+                          decoration: BoxDecoration(
+                            color: isPlayed ? primaryFg : inactiveBar,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        );
+                      }),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          displayedDuration,
+                          style: TextStyle(
+                            color: mutedFg,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        Text(
+                          time,
+                          style: TextStyle(
+                            color: mutedFg,
+                            fontSize: 10,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  // Bar saat sedang merekam voice note
+  Widget _buildRecordingBar() {
+    return Row(
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: const BoxDecoration(
+            color: Colors.red,
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          _formatDuration(_recordDurationSec),
+          style: const TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+            color: Colors.black87,
+          ),
+        ),
+        const Spacer(),
+        TextButton(
+          onPressed: _batalRekam,
+          child: const Text(
+            'Batal',
+            style: TextStyle(
+              color: Colors.red,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        ElevatedButton.icon(
+          onPressed: _kirimVoiceNote,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF4CA0FF),
+            foregroundColor: Colors.white,
+            elevation: 0,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+          ),
+          icon: const Icon(Icons.send_rounded, size: 16),
+          label: const Text('Kirim'),
+        ),
+      ],
+    );
+  }
+
+  // Bar loading saat mengunggah voice note (anti double-send)
+  Widget _buildUploadingBar() {
+    return const Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        SizedBox(
+          width: 18,
+          height: 18,
+          child: CircularProgressIndicator(
+            strokeWidth: 2,
+            color: Color(0xFF4CA0FF),
+          ),
+        ),
+        SizedBox(width: 10),
+        Text(
+          'Mengirim pesan suara...',
+          style: TextStyle(
+            color: Colors.black54,
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      ],
+    );
+  }
+
   // Input Bar Biasa
   Widget _buildNormalInputBar() {
     return Row(
@@ -406,15 +1046,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             final hasText = value.text.trim().isNotEmpty;
             if (!hasText && !_isSending) {
               return GestureDetector(
-                onTap: () {
-                  ScaffoldMessenger.of(context).clearSnackBars();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Fitur voice note segera hadir'),
-                      duration: Duration(seconds: 2),
-                    ),
-                  );
-                },
+                onTap: _mulaiRekam,
                 child: const Icon(
                   Icons.mic_none_rounded,
                   color: Colors.grey,

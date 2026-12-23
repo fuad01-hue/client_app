@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'api_config.dart';
 import 'detail_page.dart';
 import 'notification_screen.dart';
+import 'notification_service.dart';
 import 'profile_screen.dart';
 import 'search_page.dart';
 
@@ -69,6 +70,7 @@ class _DashboardPageState extends State<DashboardPage> {
   void initState() {
     super.initState();
     _fetchKosts();
+    NotificationService.startListening();
   }
 
   /// Mengambil daftar kost dari backend Laravel (/api/kosts)
@@ -114,18 +116,32 @@ class _DashboardPageState extends State<DashboardPage> {
                   ? apiImage
                   : fallbackImage;
 
+              final rawCity = map['city']?.toString().trim();
+              final rawAddress = map['address']?.toString().trim();
+              final location = (rawCity != null && rawCity.isNotEmpty)
+                  ? rawCity
+                  : (rawAddress != null && rawAddress.isNotEmpty)
+                      ? rawAddress
+                      : 'Kota Lhokseumawe';
+
+              final rawDescription = map['description']?.toString() ?? '';
+              final kostType = _resolveKostType(
+                map['type'] ?? map['tipe'] ?? map['gender'] ?? map['category'],
+                description: rawDescription,
+              );
+
               return {
                 'id': map['id'],
                 'name': name,
-                'location': map['city'] ?? map['address'] ?? 'Kota Lhokseumawe',
-                'address': map['address'] ?? '',
+                'location': location,
+                'address': rawAddress ?? '',
                 'price': formattedPrice,
                 'favPrice': formattedPrice,
                 'price_per_month': rawPrice,
-                'type': map['type'] ?? map['tipe'] ?? 'Campur',
+                'type': kostType,
                 'image': imagePath,
                 'facilities': map['facilities'] ?? '',
-                'description': map['description'] ?? '',
+                'description': rawDescription,
                 'available_rooms': map['available_rooms'] ?? '0',
                 'total_rooms': map['total_rooms'] ?? '0',
                 'isFavorite': map['isFavorite'] == true ||
@@ -146,6 +162,47 @@ class _DashboardPageState extends State<DashboardPage> {
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  String _resolveKostType(dynamic rawType, {String description = ''}) {
+    final candidate = rawType?.toString().trim() ?? '';
+    if (candidate.isNotEmpty) {
+      return _normalizeCategoryLabel(candidate);
+    }
+
+    final desc = description.toLowerCase();
+    if (desc.contains('laki-laki') ||
+        desc.contains('laki - laki') ||
+        desc.contains('laki laki') ||
+        desc.contains('putra')) {
+      return 'Laki - Laki';
+    }
+    if (desc.contains('perempuan') || desc.contains('putri')) {
+      return 'Perempuan';
+    }
+    if (desc.contains('campur')) {
+      return 'Campur';
+    }
+    return '';
+  }
+
+  String _normalizeCategoryLabel(String value) {
+    final normalized =
+        value.toLowerCase().replaceAll(RegExp(r'[\s\-_]+'), '');
+    if (normalized == 'lakilaki' || normalized == 'putra') {
+      return 'Laki - Laki';
+    }
+    if (normalized == 'perempuan' || normalized == 'putri') {
+      return 'Perempuan';
+    }
+    if (normalized == 'campur') {
+      return 'Campur';
+    }
+    return value.trim();
+  }
+
+  String _normalizeCategory(String value) {
+    return _normalizeCategoryLabel(value).toLowerCase();
   }
 
   String _getDisplayName() {
@@ -176,8 +233,9 @@ class _DashboardPageState extends State<DashboardPage> {
         return (kost['isFavorite'] == true) && matchesSearch;
       }
 
-      final matchesCategory =
-          _selectedCategory == 'Semua' || kost['type'] == _selectedCategory;
+      final matchesCategory = _selectedCategory == 'Semua' ||
+          _normalizeCategory(kost['type'].toString()) ==
+              _normalizeCategory(_selectedCategory);
       return matchesCategory && matchesSearch;
     }).toList();
 
@@ -317,17 +375,26 @@ class _DashboardPageState extends State<DashboardPage> {
                               size: 26,
                             ),
                           ),
-                          Positioned(
-                            right: 12,
-                            top: 12,
-                            child: Container(
-                              width: 8,
-                              height: 8,
-                              decoration: const BoxDecoration(
-                                color: Colors.redAccent,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
+                          ValueListenableBuilder<int>(
+                            valueListenable:
+                                NotificationService.unreadCountNotifier,
+                            builder: (context, unreadCount, _) {
+                              if (unreadCount <= 0) {
+                                return const SizedBox.shrink();
+                              }
+                              return Positioned(
+                                right: 12,
+                                top: 12,
+                                child: Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: const BoxDecoration(
+                                    color: Colors.redAccent,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                              );
+                            },
                           ),
                         ],
                       ),

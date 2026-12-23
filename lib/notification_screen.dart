@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'chat/chat_room_page.dart';
 import 'detail_pembayaran_page.dart';
+import 'notification_service.dart';
 
 class NotificationScreen extends StatefulWidget {
   const NotificationScreen({super.key});
@@ -11,65 +13,16 @@ class NotificationScreen extends StatefulWidget {
 class _NotificationScreenState extends State<NotificationScreen> {
   String _selectedTab = 'Semua';
 
-  // Data notifikasi dengan status isUnread
-  final  _notifications = [
-    {
-      'id': 1,
-      'title': 'Pembayaran berhasil',
-      'desc': 'Pembayaran Kos Mahogani sebesar Rp 700.000 sudah terkonfirmasi.',
-      'time': '10 menit yang lalu',
-      'category': 'Booking',
-      'period': 'Hari ini',
-      'icon': Icons.check_circle,
-      'iconColor': Color(0xFF1E88E5),
-      'iconBg': Color(0xFFE3F2FD),
-      'isUnread': true, // Titik biru aktif
-    },
-    {
-      'id': 2,
-      'title': 'Pemilik Kos Mahogani mengirim pesan',
-      'desc': '"Kamar sudah siap ditempati."',
-      'time': '2 jam yang lalu',
-      'category': 'Pesan',
-      'period': 'Hari ini',
-      'icon': Icons.chat_bubble_outline,
-      'iconColor': Color(0xFF757575),
-      'iconBg': Color(0xFFF1F5F9),
-      'isUnread': true, // Titik biru aktif
-    },
-    {
-      'id': 3,
-      'title': 'Harga Turun',
-      'desc': 'Kos Melati di Lhokseumawe sekarang Rp 600.000 per bulan.',
-      'time': '2 hari yang lalu',
-      'category': 'Lainnya',
-      'period': 'Minggu ini',
-      'icon': Icons.local_offer_outlined,
-      'iconColor': Color(0xFFFB8C00),
-      'iconBg': Color(0xFFFFF3E0),
-      'isUnread': false,
-    },
-    {
-      'id': 4,
-      'title': 'Batas bayar besok',
-      'desc': 'Selesaikan pembayaran kos Meranti sebelum 5 Oktober 2026, 16:00.',
-      'time': '3 hari yang lalu',
-      'category': 'Booking',
-      'period': 'Minggu ini',
-      'icon': Icons.warning_amber_rounded,
-      'iconColor': Color(0xFFE53935),
-      'iconBg': Color(0xFFFFEBEE),
-      'isUnread': false,
-    },
-  ];
+  @override
+  void initState() {
+    super.initState();
+    NotificationService.startListening();
+    NotificationService.refreshBackendNotifications();
+  }
 
-  // 1. FUNGSI UNTUK MENGHILANGKAN SEMUA TITIK BIRU
+  // 1. FUNGSI UNTUK MENGHILANGKAN SEMUA TITIK BIRU (TAB AKTIF)
   void _tandaiSemuaTelahDibaca() {
-    setState(() {
-      for (var notif in _notifications) {
-        notif['isUnread'] = false;
-      }
-    });
+    NotificationService.markAllAsRead(category: _selectedTab);
 
     ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
@@ -83,29 +36,33 @@ class _NotificationScreenState extends State<NotificationScreen> {
     );
   }
 
-  // 2. FUNGSI JIKA SALAH SATU ITEM DIKLIK (HILANGKAN TITIK BIRU ITEM TERSEBUT)
-  void _bacaNotifikasi(int id) {
-    setState(() {
-      final index = _notifications.indexWhere((item) => item['id'] == id);
-      if (index != -1) {
-        _notifications[index]['isUnread'] = false;
-      }
-    });
-  }
+  // 2. NAVIGASI SESUAI TIPE NOTIFIKASI & TANDAI TERBACA
+  void _bukaDetailNotifikasi(AppNotification item) {
+    NotificationService.markAsRead(item.id);
 
-  // 3. NAVIGASI KE DETAIL PEMBAYARAN JIKA NOTIFIKASI BERUPA PEMBAYARAN
-  void _bukaDetailNotifikasi(Map<String, dynamic> item) {
-    final int id = item['id'] as int;
-    _bacaNotifikasi(id);
+    if (item.category == 'Pesan' && item.chatRoomId != null) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => ChatRoomPage(
+            name: item.kostName ?? 'Pemilik Kost',
+            chatRoomId: item.chatRoomId!,
+            kostId: item.kostId ?? '',
+            kostName: item.kostName ?? 'Kost',
+            ownerId: item.ownerId,
+          ),
+        ),
+      );
+      return;
+    }
 
-    final String title = item['title'].toString().toLowerCase();
-    final String desc = item['desc'].toString().toLowerCase();
-    final String category = item['category'].toString();
+    final String title = item.title.toLowerCase();
+    final String desc = item.desc.toLowerCase();
 
     if (title.contains('pembayaran') ||
         title.contains('bayar') ||
         desc.contains('pembayaran') ||
-        category == 'Booking') {
+        item.category == 'Booking') {
       Navigator.push(
         context,
         MaterialPageRoute(
@@ -117,14 +74,6 @@ class _NotificationScreenState extends State<NotificationScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final filtered = _notifications.where((n) {
-      if (_selectedTab == 'Semua') return true;
-      return n['category'] == _selectedTab;
-    }).toList();
-
-    final hariIniList = filtered.where((n) => n['period'] == 'Hari ini').toList();
-    final mingguIniList = filtered.where((n) => n['period'] == 'Minggu ini').toList();
-
     return Scaffold(
       backgroundColor: Colors.white,
       body: Column(
@@ -236,40 +185,80 @@ class _NotificationScreenState extends State<NotificationScreen> {
           ),
 
           // ==========================================
-          // DAFTAR ITEM NOTIFIKASI
+          // DAFTAR ITEM NOTIFIKASI (REAL-TIME)
           // ==========================================
           Expanded(
-            child: ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-              physics: const BouncingScrollPhysics(),
-              children: [
-                if (hariIniList.isNotEmpty) ...[
-                  const Text(
-                    'Hari ini',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.grey,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  ...hariIniList.map((item) => _buildNotificationTile(item)),
-                  const SizedBox(height: 16),
-                ],
+            child: ValueListenableBuilder<List<AppNotification>>(
+              valueListenable: NotificationService.notificationsNotifier,
+              builder: (context, allNotifications, _) {
+                final filtered = allNotifications.where((n) {
+                  if (_selectedTab == 'Semua') return true;
+                  return n.category == _selectedTab;
+                }).toList();
 
-                if (mingguIniList.isNotEmpty) ...[
-                  const Text(
-                    'Minggu ini',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.grey,
+                if (filtered.isEmpty) {
+                  return Center(
+                    child: Text(
+                      'Belum ada notifikasi',
+                      style: TextStyle(
+                        color: Colors.grey.shade500,
+                        fontSize: 13.5,
+                      ),
                     ),
+                  );
+                }
+
+                final hariIniList = filtered
+                    .where((n) =>
+                        NotificationService.periodLabel(n.timestamp) ==
+                        'Hari ini')
+                    .toList();
+                final mingguIniList = filtered
+                    .where((n) =>
+                        NotificationService.periodLabel(n.timestamp) !=
+                        'Hari ini')
+                    .toList();
+
+                return RefreshIndicator(
+                  onRefresh: NotificationService.refreshBackendNotifications,
+                  child: ListView(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 20, vertical: 16),
+                    physics: const BouncingScrollPhysics(
+                      parent: AlwaysScrollableScrollPhysics(),
+                    ),
+                    children: [
+                      if (hariIniList.isNotEmpty) ...[
+                        const Text(
+                          'Hari ini',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.grey,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        ...hariIniList
+                            .map((item) => _buildNotificationTile(item)),
+                        const SizedBox(height: 16),
+                      ],
+                      if (mingguIniList.isNotEmpty) ...[
+                        const Text(
+                          'Minggu ini',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.grey,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        ...mingguIniList
+                            .map((item) => _buildNotificationTile(item)),
+                      ],
+                    ],
                   ),
-                  const SizedBox(height: 10),
-                  ...mingguIniList.map((item) => _buildNotificationTile(item)),
-                ],
-              ],
+                );
+              },
             ),
           ),
         ],
@@ -277,8 +266,29 @@ class _NotificationScreenState extends State<NotificationScreen> {
     );
   }
 
-  Widget _buildNotificationTile(Map<String, dynamic> item) {
-    final bool isUnread = item['isUnread'] as bool;
+  Widget _buildNotificationTile(AppNotification item) {
+    final bool isUnread = item.isUnread;
+    IconData iconData = Icons.local_offer_outlined;
+    Color iconColor = const Color(0xFFFB8C00);
+    Color iconBg = const Color(0xFFFFF3E0);
+
+    if (item.category == 'Pesan') {
+      iconData = Icons.chat_bubble_outline;
+      iconColor = const Color(0xFF757575);
+      iconBg = const Color(0xFFF1F5F9);
+    } else if (item.category == 'Booking') {
+      final lowerTitle = item.title.toLowerCase();
+      if (lowerTitle.contains('batas') || lowerTitle.contains('peringatan')) {
+        iconData = Icons.warning_amber_rounded;
+        iconColor = const Color(0xFFE53935);
+        iconBg = const Color(0xFFFFEBEE);
+      } else {
+        iconData = Icons.check_circle;
+        iconColor = const Color(0xFF1E88E5);
+        iconBg = const Color(0xFFE3F2FD);
+      }
+    }
+
     return InkWell(
       onTap: () => _bukaDetailNotifikasi(item),
       borderRadius: BorderRadius.circular(12),
@@ -292,12 +302,12 @@ class _NotificationScreenState extends State<NotificationScreen> {
               width: 42,
               height: 42,
               decoration: BoxDecoration(
-                color: item['iconBg'] as Color,
+                color: iconBg,
                 shape: BoxShape.circle,
               ),
               child: Icon(
-                item['icon'] as IconData,
-                color: item['iconColor'] as Color,
+                iconData,
+                color: iconColor,
                 size: 22,
               ),
             ),
@@ -309,7 +319,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    item['title'].toString(),
+                    item.title,
                     style: const TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.bold,
@@ -318,7 +328,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    item['desc'].toString(),
+                    item.desc,
                     style: TextStyle(
                       fontSize: 12,
                       color: Colors.grey.shade700,
@@ -327,7 +337,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    item['time'].toString(),
+                    NotificationService.formatRelativeTime(item.timestamp),
                     style: TextStyle(
                       fontSize: 11,
                       color: Colors.grey.shade400,

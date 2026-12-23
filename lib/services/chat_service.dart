@@ -1,6 +1,11 @@
+import 'dart:convert';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+
+import '../api_config.dart';
 
 class ChatService {
   ChatService({FirebaseFirestore? firestore, FirebaseAuth? auth})
@@ -67,6 +72,142 @@ class ChatService {
         'kostId': kostId,
         'kostName': kostName,
         'lastMessage': trimmedText,
+        'lastTimestamp': FieldValue.serverTimestamp(),
+        'participants': FieldValue.arrayUnion(participants),
+        'userName': senderName,
+      },
+      SetOptions(merge: true),
+    );
+
+    await batch.commit();
+  }
+
+  /// Mengembalikan base host dari `ApiConfig.baseUrl` tanpa suffix `/api`.
+  static String get apiHost {
+    var base = ApiConfig.baseUrl.trim();
+    if (base.endsWith('/')) {
+      base = base.substring(0, base.length - 1);
+    }
+    if (base.endsWith('/api')) {
+      base = base.substring(0, base.length - 4);
+    }
+    return base;
+  }
+
+  /// Menggabungkan base host ApiConfig (tanpa /api) + audioPath jika ada, fallback audioUrl.
+  static String? resolveAudioUrl({String? audioPath, String? audioUrl}) {
+    final path = audioPath?.trim() ?? '';
+    if (path.isNotEmpty) {
+      if (path.startsWith('http://') || path.startsWith('https://')) {
+        return path;
+      }
+      final normalizedPath = path.startsWith('/') ? path : '/$path';
+      return '$apiHost$normalizedPath';
+    }
+    final url = audioUrl?.trim() ?? '';
+    if (url.isNotEmpty) {
+      return url;
+    }
+    return null;
+  }
+
+  /// Mengunggah file voice note ke `POST /api/chat/upload-voice` dengan field multipart `audio`.
+  Future<Map<String, String>> uploadVoiceNote(String filePath) async {
+    final uri = Uri.parse('${ApiConfig.baseUrl}/chat/upload-voice');
+    final request = http.MultipartRequest('POST', uri);
+    request.files.add(await http.MultipartFile.fromPath('audio', filePath));
+
+    final streamedResponse = await request.send().timeout(
+          const Duration(seconds: 30),
+        );
+    final response = await http.Response.fromStream(streamedResponse);
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception(
+        'Upload voice note gagal (HTTP ${response.statusCode}): ${response.body}',
+      );
+    }
+
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) {
+      throw Exception('Respons server tidak valid.');
+    }
+
+    final payload = decoded['data'] is Map<String, dynamic>
+        ? decoded['data'] as Map<String, dynamic>
+        : decoded;
+
+    final audioPath = (payload['audioPath'] ??
+            payload['audio_path'] ??
+            payload['path'] ??
+            '')
+        .toString()
+        .trim();
+    final audioUrl = (payload['audioUrl'] ??
+            payload['audio_url'] ??
+            payload['url'] ??
+            '')
+        .toString()
+        .trim();
+
+    if (audioPath.isEmpty && audioUrl.isEmpty) {
+      throw Exception('Server tidak mengembalikan audioPath atau audioUrl.');
+    }
+
+    return {
+      'audioPath': audioPath,
+      'audioUrl': audioUrl,
+    };
+  }
+
+  /// Menyimpan pesan voice note ke `chats/{chatRoomId}/messages` dan memperbarui
+  /// metadata dokumen induk `chats/{chatRoomId}`.
+  Future<void> sendVoiceMessage({
+    required String chatRoomId,
+    required String kostId,
+    required String kostName,
+    required String audioPath,
+    required String audioUrl,
+    required int durationSec,
+    String? ownerId,
+  }) async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw StateError('Pengguna belum login.');
+    }
+
+    final senderId = user.uid;
+    final senderName = (user.displayName?.trim().isNotEmpty == true)
+        ? user.displayName!.trim()
+        : (user.email?.split('@').first ?? 'Pengguna');
+
+    final roomRef = _firestore.collection('chats').doc(chatRoomId);
+    final messageRef = roomRef.collection('messages').doc();
+
+    final participants = <String>[
+      senderId,
+      if (ownerId != null && ownerId.trim().isNotEmpty) ownerId.trim(),
+    ];
+
+    final batch = _firestore.batch();
+
+    batch.set(messageRef, {
+      'senderId': senderId,
+      'senderName': senderName,
+      'type': 'voice',
+      'audioPath': audioPath,
+      'audioUrl': audioUrl,
+      'durationSec': durationSec,
+      'text': '🎤 Pesan suara',
+      'timestamp': FieldValue.serverTimestamp(),
+    });
+
+    batch.set(
+      roomRef,
+      {
+        'kostId': kostId,
+        'kostName': kostName,
+        'lastMessage': '🎤 Pesan suara',
         'lastTimestamp': FieldValue.serverTimestamp(),
         'participants': FieldValue.arrayUnion(participants),
         'userName': senderName,
