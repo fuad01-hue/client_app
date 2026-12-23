@@ -4,6 +4,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'dart:async';
 import 'package:path_drawing/path_drawing.dart';
+import 'auth_service.dart';
+import 'main_screen.dart';
 
 // ====== Path gelombang (dari desain Figma, ukuran 360x800) ======
 final Path _blobBawah = parseSvgPathData('M158 674.464C135.476 628.735 0 666.98 0 666.98V799H359V769.256C284.397 736.244 180.524 720.193 158 674.464Z');
@@ -68,13 +70,16 @@ class _SplashScreenState extends State<SplashScreen>
   }
 
   Future<void> _jalankan() async {
+    final sessionFuture = AuthService.hasActiveSession();
     await _intro.forward();
     await Future.delayed(widget.hold);
+    final isLoggedIn = await sessionFuture;
     if (!mounted) return;
+    final targetPage = isLoggedIn ? const MainScreen() : widget.next;
     Navigator.of(context).pushReplacement(
       PageRouteBuilder(
         transitionDuration: const Duration(milliseconds: 650),
-        pageBuilder: (_, __, ___) => widget.next,
+        pageBuilder: (_, __, ___) => targetPage,
         transitionsBuilder: (_, anim, __, child) {
           final kurva = CurvedAnimation(parent: anim, curve: Curves.easeOut);
           return FadeTransition(

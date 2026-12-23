@@ -23,6 +23,42 @@ class AuthService {
   static String currentRole = 'klien';
   static String? authToken;
 
+  // Key SharedPreferences untuk sesi persisten
+  static const String _keyAuthToken = 'auth_token';
+  static const String _keyAuthRole = 'auth_role';
+  static const String _keyIsLoggedIn = 'auth_is_logged_in';
+  static const String _keyUserUid = 'auth_user_uid';
+  static const String _keyUserName = 'auth_user_name';
+  static const String _keyUserEmail = 'auth_user_email';
+
+  /// Memuat token dan role tersimpan dari SharedPreferences ke memori.
+  static Future<void> restoreSession() async {
+    final prefs = await SharedPreferences.getInstance();
+    authToken = prefs.getString(_keyAuthToken);
+    currentRole = prefs.getString(_keyAuthRole) ?? 'klien';
+  }
+
+  /// Mengecek apakah masih ada sesi login aktif di Firebase atau SharedPreferences.
+  static Future<bool> hasActiveSession() async {
+    await restoreSession();
+    User? user = _auth.currentUser;
+    if (user == null) {
+      try {
+        user = await _auth
+            .authStateChanges()
+            .first
+            .timeout(const Duration(seconds: 3));
+      } catch (_) {
+        user = _auth.currentUser;
+      }
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final hasLocalToken =
+        (prefs.getString(_keyAuthToken)?.isNotEmpty ?? false) ||
+            (prefs.getBool(_keyIsLoggedIn) ?? false);
+    return user != null || hasLocalToken;
+  }
+
   // Status sinkronisasi backend Laravel terakhir
   static bool isBackendSynced = false;
   static String? lastSyncWarning;
@@ -97,6 +133,25 @@ class AuthService {
               role;
           isBackendSynced = true;
           lastSyncWarning = null;
+
+          // Simpan token API Laravel dan info user penting ke SharedPreferences
+          final prefs = await SharedPreferences.getInstance();
+          if (authToken != null && authToken!.isNotEmpty) {
+            await prefs.setString(_keyAuthToken, authToken!);
+          }
+          await prefs.setString(_keyAuthRole, currentRole);
+          await prefs.setBool(_keyIsLoggedIn, true);
+          await prefs.setString(_keyUserUid, user.uid);
+          await prefs.setString(
+            _keyUserName,
+            (customName ??
+                    userMap?['name']?.toString() ??
+                    user.displayName ??
+                    user.email?.split('@')[0] ??
+                    'User'),
+          );
+          await prefs.setString(_keyUserEmail, user.email ?? '');
+
           return null; // berhasil
         }
         isBackendSynced = false;
@@ -242,9 +297,48 @@ class AuthService {
     }
   }
 
-  /// Logout dari Firebase dan Google.
+  /// Logout bersih: backend Laravel, SharedPreferences, Google, dan Firebase.
+  /// Hanya dipanggil secara eksplisit dari tombol Logout di halaman Profil.
   static Future<void> logout() async {
-    await _googleSignIn.signOut();
+    final prefs = await SharedPreferences.getInstance();
+    final token = authToken ?? prefs.getString(_keyAuthToken);
+
+    // 1. Kirim POST /api/auth/logout ke Laravel jika token masih ada
+    if (token != null && token.isNotEmpty) {
+      try {
+        await http
+            .post(
+              Uri.parse('$baseUrl/auth/logout'),
+              headers: {
+                'Accept': 'application/json',
+                'Authorization': 'Bearer $token',
+              },
+            )
+            .timeout(const Duration(seconds: 5));
+      } catch (e) {
+        debugPrint('[AuthLogout] Gagal memanggil /api/auth/logout: $e');
+      }
+    }
+
+    // 2. Hapus data sesi di SharedPreferences & memori
+    await prefs.remove(_keyAuthToken);
+    await prefs.remove(_keyAuthRole);
+    await prefs.remove(_keyIsLoggedIn);
+    await prefs.remove(_keyUserUid);
+    await prefs.remove(_keyUserName);
+    await prefs.remove(_keyUserEmail);
+    authToken = null;
+    currentRole = 'klien';
+    isBackendSynced = false;
+    lastSyncWarning = null;
+
+    // 3. Sign out & disconnect Google agar user bisa pilih akun lagi
+    try {
+      await _googleSignIn.signOut();
+      await _googleSignIn.disconnect();
+    } catch (_) {}
+
+    // 4. Sign out dari Firebase
     await _auth.signOut();
   }
 }

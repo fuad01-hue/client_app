@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'auth_service.dart';
 import 'halaman_login.dart';
 import 'edit_profil_page.dart';
 import 'riwayat_pencarian_page.dart';
@@ -101,13 +102,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 height: 44,
                 child: ElevatedButton(
                   onPressed: () async {
+                    final messenger = ScaffoldMessenger.of(context);
                     Navigator.pop(ctx);
-                    await FirebaseAuth.instance.signOut();
+                    await AuthService.logout();
                     if (!context.mounted) return;
                     Navigator.pushAndRemoveUntil(
                       context,
                       MaterialPageRoute(builder: (context) => const HalamanLogin()),
                       (route) => false,
+                    );
+                    messenger.showSnackBar(
+                      const SnackBar(
+                        content: Text('Berhasil keluar dari akun'),
+                        behavior: SnackBarBehavior.floating,
+                        backgroundColor: Color(0xFF157CFD),
+                        duration: Duration(seconds: 2),
+                      ),
                     );
                   },
                   style: ElevatedButton.styleFrom(

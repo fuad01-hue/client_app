@@ -195,6 +195,92 @@ class _SearchPageState extends State<SearchPage> {
     });
   }
 
+  Widget _buildHighlightedTitle(String text, String query) {
+    final trimmedQuery = query.trim();
+    const baseColor = Colors.black87;
+    const highlightColor = Color(0xFF157CFD);
+    const baseFontSize = 14.0;
+    const baseFontWeight = FontWeight.bold;
+    const baseLetterSpacing = 0.0;
+
+    if (trimmedQuery.isEmpty) {
+      return AnimatedDefaultTextStyle(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+        style: const TextStyle(
+          fontSize: baseFontSize,
+          fontWeight: baseFontWeight,
+          letterSpacing: baseLetterSpacing,
+          color: baseColor,
+        ),
+        child: Text(text),
+      );
+    }
+
+    final lowerText = text.toLowerCase();
+    final lowerQuery = trimmedQuery.toLowerCase();
+    final List<Widget> spans = [];
+    int start = 0;
+
+    while (start < text.length) {
+      final matchIndex = lowerText.indexOf(lowerQuery, start);
+      if (matchIndex == -1) {
+        spans.add(
+          AnimatedDefaultTextStyle(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+            style: const TextStyle(
+              fontSize: baseFontSize,
+              fontWeight: baseFontWeight,
+              letterSpacing: baseLetterSpacing,
+              color: baseColor,
+            ),
+            child: Text(text.substring(start)),
+          ),
+        );
+        break;
+      }
+
+      if (matchIndex > start) {
+        spans.add(
+          AnimatedDefaultTextStyle(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+            style: const TextStyle(
+              fontSize: baseFontSize,
+              fontWeight: baseFontWeight,
+              letterSpacing: baseLetterSpacing,
+              color: baseColor,
+            ),
+            child: Text(text.substring(start, matchIndex)),
+          ),
+        );
+      }
+
+      spans.add(
+        AnimatedDefaultTextStyle(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+          style: const TextStyle(
+            fontSize: baseFontSize,
+            fontWeight: baseFontWeight,
+            letterSpacing: baseLetterSpacing,
+            color: highlightColor,
+          ),
+          child: Text(text.substring(matchIndex, matchIndex + trimmedQuery.length)),
+        ),
+      );
+
+      start = matchIndex + trimmedQuery.length;
+    }
+
+    return Wrap(
+      spacing: 0,
+      runSpacing: 0,
+      children: spans,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final filteredList = _masterKosts.where((kost) {
@@ -594,14 +680,7 @@ class _SearchPageState extends State<SearchPage> {
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Text(
-                                        namaKos,
-                                        style: const TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.bold,
-                                          color: Colors.black87,
-                                        ),
-                                      ),
+                                      _buildHighlightedTitle(namaKos, _query),
                                       const SizedBox(height: 3),
                                       Text(
                                         (kost['addressDetail'] ?? kost['location']).toString(),
