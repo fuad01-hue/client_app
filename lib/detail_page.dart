@@ -1,6 +1,8 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'booking_page.dart';
 import 'chat/chat_room_page.dart';
+import 'services/chat_service.dart';
 
 class DetailPage extends StatelessWidget {
   final Map<String, dynamic> kostData;
@@ -456,15 +458,35 @@ class DetailPage extends StatelessWidget {
                         height: 44,
                         child: OutlinedButton(
                           onPressed: () {
-                            // Mengambil nama kos yang sedang dilihat (default 'Kost Meranti')
-                            final namaKos = kostData['name'] ?? 'Kost Meranti';
+                            final user = FirebaseAuth.instance.currentUser;
+                            if (user == null) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Silakan login terlebih dahulu untuk chat pemilik.'),
+                                ),
+                              );
+                              return;
+                            }
 
-                            // Navigasi langsung membuka ruang chat
+                            final namaKos = (kostData['name']?.toString().trim().isNotEmpty == true)
+                                ? kostData['name'].toString().trim()
+                                : 'Kost Meranti';
+                            final kostId = (kostData['id'] ?? kostData['kost_id'] ?? namaKos).toString();
+                            final ownerId = (kostData['owner_id'] ?? kostData['ownerId'] ?? '').toString();
+                            final chatRoomId = ChatService().getChatRoomId(
+                              kostId: kostId,
+                              userId: user.uid,
+                            );
+
                             Navigator.push(
                               context,
                               MaterialPageRoute(
                                 builder: (context) => ChatRoomPage(
                                   name: 'Pemilik $namaKos',
+                                  chatRoomId: chatRoomId,
+                                  kostId: kostId,
+                                  kostName: namaKos,
+                                  ownerId: ownerId.isNotEmpty ? ownerId : null,
                                 ),
                               ),
                             );

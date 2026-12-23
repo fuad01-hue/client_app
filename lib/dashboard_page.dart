@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'api_config.dart';
 import 'detail_page.dart';
 import 'notification_screen.dart';
 import 'profile_screen.dart';
@@ -22,7 +23,7 @@ class DashboardPage extends StatefulWidget {
 class _DashboardPageState extends State<DashboardPage> {
   String _selectedCategory = 'Semua';
   final String _searchQuery = '';
-  bool _isLoading = false;
+  bool _isLoading = true;
 
   final List<String> _categories = [
     'Semua',
@@ -62,7 +63,7 @@ class _DashboardPageState extends State<DashboardPage> {
     },
   ];
 
-  List<Map<String, dynamic>> _allKosts = List.from(_fallbackKosts);
+  List<Map<String, dynamic>> _allKosts = [];
 
   @override
   void initState() {
@@ -70,12 +71,15 @@ class _DashboardPageState extends State<DashboardPage> {
     _fetchKosts();
   }
 
-  /// Mengambil daftar kost dari backend PHP (api/get_kosts.php)
+  /// Mengambil daftar kost dari backend Laravel (/api/kosts)
   Future<void> _fetchKosts() async {
     setState(() => _isLoading = true);
     try {
       final response = await http
-          .get(Uri.parse('http://10.0.2.2/backend_kos/api/get_kosts.php'))
+          .get(
+            Uri.parse('${ApiConfig.baseUrl}/kosts'),
+            headers: const {'Accept': 'application/json'},
+          )
           .timeout(const Duration(seconds: 5));
 
       if (response.statusCode == 200) {
@@ -89,13 +93,13 @@ class _DashboardPageState extends State<DashboardPage> {
               final map = Map<String, dynamic>.from(item as Map);
               final name = (map['name'] ?? 'Tanpa Nama').toString();
 
-              // Format harga dari "950000" -> "Rp. 950.000 / Bulan"
+              // Format harga dari "700000" -> "Rp. 700.000,00 / Bulan"
               final rawPrice = int.tryParse(
                     (map['price_per_month'] ?? map['price'] ?? '0').toString(),
                   ) ??
                   0;
               final formattedPrice =
-                  'Rp. ${rawPrice.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.')} / Bulan';
+                  'Rp. ${rawPrice.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.')},00 / Bulan';
 
               // Fallback gambar lokal jika image_url di database masih null
               String fallbackImage = 'assets/Kost-meranti.png';
@@ -133,7 +137,12 @@ class _DashboardPageState extends State<DashboardPage> {
         }
       }
     } catch (_) {
-      // Tetap gunakan _fallbackKosts jika server XAMPP sedang mati/belum ada endpoint
+      // Gunakan _fallbackKosts hanya jika API gagal/timeout dan daftar masih kosong
+      if (mounted && _allKosts.isEmpty) {
+        setState(() {
+          _allKosts = List.from(_fallbackKosts);
+        });
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }

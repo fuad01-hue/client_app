@@ -4,8 +4,9 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'api_config.dart';
 
-/// Layanan autentikasi menggunakan Firebase Auth + sinkronisasi ke backend MySQL (ayokost_db).
+/// Layanan autentikasi menggunakan Firebase Auth + sinkronisasi ke backend Laravel (ayokost-backend).
 /// Tetap mengembalikan `null` jika berhasil, atau pesan error (String) jika gagal.
 class AuthService {
   AuthService._();
@@ -14,12 +15,13 @@ class AuthService {
   static final GoogleSignIn _googleSignIn = GoogleSignIn();
 
   // Emulator Android pakai 10.0.2.2 | HP Fisik pakai IP Wi-Fi laptop
-  static const String baseUrl = 'http://10.0.2.2/backend_kos/api';
+  static const String baseUrl = ApiConfig.baseUrl;
 
-  // Menyimpan role user yang sedang login ('klien' atau 'pemilik')
+  // Menyimpan role user dan Sanctum token yang sedang login
   static String currentRole = 'klien';
+  static String? authToken;
 
-  /// Sinkronisasi akun Firebase ke tabel `users` di ayokost_db
+  /// Sinkronisasi akun Firebase ke backend Laravel (`/api/auth/firebase-sync`)
   static Future<String?> _syncToBackend(
     User user, {
     String role = 'klien',
@@ -36,35 +38,45 @@ class AuthService {
         fcmToken = '';
       }
 
-      final response = await http.post(
-        Uri.parse('$baseUrl/register_sync.php'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'firebase_uid': user.uid,
-          'name': customName ??
-              user.displayName ??
-              user.email?.split('@')[0] ??
-              'User',
-          'email': user.email ?? '',
-          'role': role,
-          'fcm_token': fcmToken ?? '',
-          if (phone != null) 'phone': phone,
-          if (address != null) 'address': address,
-          if (gender != null) 'gender': gender,
-        }),
-      );
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/auth/firebase-sync'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: jsonEncode({
+              'firebase_uid': user.uid,
+              'name': customName ??
+                  user.displayName ??
+                  user.email?.split('@')[0] ??
+                  'User',
+              'email': user.email ?? '',
+              'role': role,
+              'fcm_token': fcmToken ?? '',
+              if (phone != null) 'phone': phone,
+              if (address != null) 'address': address,
+              if (gender != null) 'gender': gender,
+            }),
+          )
+          .timeout(const Duration(seconds: 5));
 
-      if (response.statusCode == 200) {
+      if (response.statusCode == 200 || response.statusCode == 201) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
         if (data['status'] == true) {
-          currentRole = data['role']?.toString() ?? role;
+          final payload = data['data'] as Map<String, dynamic>?;
+          final userMap = payload?['user'] as Map<String, dynamic>?;
+          authToken = payload?['token']?.toString();
+          currentRole = userMap?['role']?.toString() ??
+              data['role']?.toString() ??
+              role;
           return null; // berhasil
         }
         return data['message']?.toString() ?? 'Gagal sinkron ke database';
       }
       return 'Server error (HTTP ${response.statusCode})';
     } catch (e) {
-      return 'Tidak dapat terhubung ke server XAMPP: $e';
+      return 'Tidak dapat terhubung ke server Laravel: $e';
     }
   }
 

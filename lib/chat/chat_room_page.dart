@@ -1,15 +1,26 @@
 import 'dart:async';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import '../services/chat_service.dart';
 import 'call_page.dart';
 
 class ChatRoomPage extends StatefulWidget {
   final String name;
   final String? avatar;
+  final String chatRoomId;
+  final String kostId;
+  final String kostName;
+  final String? ownerId;
 
   const ChatRoomPage({
     super.key,
     required this.name,
     this.avatar,
+    required this.chatRoomId,
+    required this.kostId,
+    required this.kostName,
+    this.ownerId,
   });
 
   @override
@@ -19,45 +30,14 @@ class ChatRoomPage extends StatefulWidget {
 class _ChatRoomPageState extends State<ChatRoomPage> {
   final TextEditingController _textController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  final ChatService _chatService = ChatService();
 
-  // State Recording Voice Note
-  bool _isRecording = false;
-  int _recordSeconds = 0;
-  Timer? _recordTimer;
-
-  // State Pemutaran Animasi Voice Note
-  int? _playingIndex;
-  bool _isPlayingAudio = false;
-  double _audioProgress = 0.0; // Progres dari 0.0 sampai 1.0
-  Timer? _audioTimer;
-
-  // Daftar Pesan
-  final  _messages = [
-    {
-      "type": "text",
-      "text": "Halo pak, Apakah Ada kos kosong?",
-      "isMe": true,
-      "time": "11.08",
-    },
-    {
-      "type": "text",
-      "text": "Halo Kak! Masih ada 1 kamar kosong nih. Mau survei kapan?",
-      "isMe": false,
-      "time": "11.09",
-    },
-    {
-      "type": "vn",
-      "isMe": true,
-      "time": "11.09",
-    },
-  ];
+  bool _isSending = false;
 
   @override
   void dispose() {
     _textController.dispose();
     _scrollController.dispose();
-    _recordTimer?.cancel();
-    _audioTimer?.cancel();
     super.dispose();
   }
 
@@ -73,109 +53,50 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     });
   }
 
-  // 1. Kirim Pesan Teks
-  void _kirimPesanTeks() {
+  String _formatTime(dynamic timestamp) {
+    if (timestamp is Timestamp) {
+      final dt = timestamp.toDate().toLocal();
+      return '${dt.hour.toString().padLeft(2, '0')}.${dt.minute.toString().padLeft(2, '0')}';
+    }
+    final now = TimeOfDay.now();
+    return '${now.hour.toString().padLeft(2, '0')}.${now.minute.toString().padLeft(2, '0')}';
+  }
+
+  // Kirim Pesan Teks ke Cloud Firestore
+  Future<void> _kirimPesanTeks() async {
     final text = _textController.text.trim();
-    if (text.isEmpty) return;
+    if (text.isEmpty || _isSending) return;
 
-    final now = TimeOfDay.now();
-    final timeStr =
-        '${now.hour.toString().padLeft(2, '0')}.${now.minute.toString().padLeft(2, '0')}';
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Silakan login terlebih dahulu.')),
+      );
+      return;
+    }
 
-    setState(() {
-      _messages.add({
-        "type": "text",
-        "text": text,
-        "isMe": true,
-        "time": timeStr,
-      });
-    });
-
+    setState(() => _isSending = true);
     _textController.clear();
-    _scrollToBottom();
-  }
 
-  // 2. Mulai Merekam Voice Note
-  void _mulaiRekamVN() {
-    setState(() {
-      _isRecording = true;
-      _recordSeconds = 0;
-    });
-
-    _recordTimer?.cancel();
-    _recordTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      setState(() {
-        _recordSeconds++;
-      });
-    });
-  }
-
-  // 3. Batalkan Rekaman
-  void _batalRekamVN() {
-    _recordTimer?.cancel();
-    setState(() {
-      _isRecording = false;
-      _recordSeconds = 0;
-    });
-  }
-
-  // 4. Kirim Voice Note
-  void _kirimVoiceNote() {
-    _recordTimer?.cancel();
-
-    final now = TimeOfDay.now();
-    final timeStr =
-        '${now.hour.toString().padLeft(2, '0')}.${now.minute.toString().padLeft(2, '0')}';
-
-    setState(() {
-      _isRecording = false;
-      _messages.add({
-        "type": "vn",
-        "isMe": true,
-        "time": timeStr,
-      });
-    });
-
-    _scrollToBottom();
-  }
-
-  // 5. Play / Pause & Animasi Bar Gelombang Suara (Waveform)
-  void _togglePlayAudio(int index) {
-    if (_playingIndex == index && _isPlayingAudio) {
-      // Jeda (Pause)
-      _audioTimer?.cancel();
-      setState(() {
-        _isPlayingAudio = false;
-      });
-    } else {
-      // Putar baru atau lanjutkan
-      if (_playingIndex != index) {
-        _audioProgress = 0.0;
-        _playingIndex = index;
+    try {
+      await _chatService.sendMessage(
+        chatRoomId: widget.chatRoomId,
+        kostId: widget.kostId,
+        kostName: widget.kostName,
+        text: text,
+        ownerId: widget.ownerId,
+      );
+      _scrollToBottom();
+    } catch (e) {
+      if (!mounted) return;
+      _textController.text = text;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal mengirim pesan: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isSending = false);
       }
-
-      setState(() {
-        _isPlayingAudio = true;
-      });
-
-      _audioTimer?.cancel();
-      const int totalDurationMs = 5000; // Total durasi simulasi 5 detik
-      const int intervalMs = 50;        // Update setiap 50ms agar halus
-      const double step = intervalMs / totalDurationMs;
-
-      _audioTimer = Timer.periodic(const Duration(milliseconds: intervalMs), (timer) {
-        if (!mounted) return;
-
-        setState(() {
-          _audioProgress += step;
-          if (_audioProgress >= 1.0) {
-            _audioProgress = 0.0;
-            _isPlayingAudio = false;
-            _playingIndex = null;
-            timer.cancel();
-          }
-        });
-      });
     }
   }
 
@@ -185,6 +106,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         (widget.name.contains('Mahogani')
             ? 'assets/foto_profile_1.png'
             : 'assets/foto_profile_2.png');
+    final currentUid = FirebaseAuth.instance.currentUser?.uid;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF6F8FB),
@@ -281,29 +203,69 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             ),
           ),
 
-          // Area Gelembung Pesan
+          // Area Gelembung Pesan Real-Time dari Firestore
           Expanded(
-            child: ListView.builder(
-              controller: _scrollController,
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-              physics: const BouncingScrollPhysics(),
-              itemCount: _messages.length,
-              itemBuilder: (context, index) {
-                final msg = _messages[index];
-                final bool isMe = msg['isMe'] as bool;
-                final bool isVN = msg['type'] == 'vn';
+            child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: _chatService.getMessagesStream(widget.chatRoomId),
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(
+                    child: CircularProgressIndicator(
+                      color: Color(0xFF1E88E5),
+                    ),
+                  );
+                }
 
-                return Align(
-                  alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-                  child: isVN
-                      ? _buildVoiceNoteBubble(msg, index)
-                      : _buildTextBubble(msg, isMe),
+                if (snapshot.hasError) {
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        'Gagal memuat pesan.\n${snapshot.error}',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.grey, fontSize: 13),
+                      ),
+                    ),
+                  );
+                }
+
+                final docs = snapshot.data?.docs ?? [];
+                if (docs.isEmpty) {
+                  return _buildEmptyState();
+                }
+
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (_scrollController.hasClients) {
+                    _scrollController.jumpTo(
+                      _scrollController.position.maxScrollExtent,
+                    );
+                  }
+                });
+
+                return ListView.builder(
+                  controller: _scrollController,
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                  physics: const BouncingScrollPhysics(),
+                  itemCount: docs.length,
+                  itemBuilder: (context, index) {
+                    final msg = docs[index].data();
+                    final bool isMe = msg['senderId'] == currentUid;
+
+                    return Align(
+                      alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
+                      child: _buildTextBubble(
+                        text: (msg['text'] ?? '').toString(),
+                        time: _formatTime(msg['timestamp']),
+                        isMe: isMe,
+                      ),
+                    );
+                  },
                 );
               },
             ),
           ),
 
-          // Input Bar Bawah (Normal / Mode Merekam)
+          // Input Bar Bawah
           Container(
             padding: EdgeInsets.fromLTRB(
               16,
@@ -321,17 +283,55 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 ),
               ],
             ),
-            child: _isRecording
-                ? _buildRecordingBar()
-                : _buildNormalInputBar(),
+            child: _buildNormalInputBar(),
           ),
         ],
       ),
     );
   }
 
+  Widget _buildEmptyState() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              Icons.chat_bubble_outline_rounded,
+              size: 56,
+              color: Colors.blue.shade200,
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Belum ada pesan',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+                color: Colors.black87,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Mulai percakapan dengan ${widget.name} untuk menanyakan ketersediaan kamar.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 13,
+                color: Colors.grey,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   // Gelembung Pesan Teks
-  Widget _buildTextBubble(Map<String, dynamic> msg, bool isMe) {
+  Widget _buildTextBubble({
+    required String text,
+    required String time,
+    required bool isMe,
+  }) {
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
       constraints: BoxConstraints(
@@ -361,7 +361,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
         children: [
           Text(
-            msg['text'].toString(),
+            text,
             style: TextStyle(
               color: isMe ? Colors.white : Colors.black87,
               fontSize: 14,
@@ -369,120 +369,13 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           ),
           const SizedBox(height: 6),
           Text(
-            msg['time'].toString(),
+            time,
             style: TextStyle(
               color: isMe ? Colors.white70 : Colors.grey,
               fontSize: 10,
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  // Gelembung Voice Note yang rapi dan proporsional (Gaya WhatsApp)
-  Widget _buildVoiceNoteBubble(Map<String, dynamic> msg, int index) {
-    final bool isThisPlaying = (_playingIndex == index) && _isPlayingAudio;
-    final double currentProgress = (_playingIndex == index) ? _audioProgress : 0.0;
-
-    final barHeights = [
-      6.0, 10.0, 16.0, 24.0, 14.0, 18.0, 22.0, 12.0, 20.0, 15.0, 8.0, 18.0,
-      24.0, 14.0, 20.0, 10.0, 16.0, 8.0, 12.0, 6.0
-    ];
-
-    return Align(
-      alignment: Alignment.centerRight, // Rata kanan mengikuti chat pengirim
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.fromLTRB(10, 10, 14, 8),
-        constraints: const BoxConstraints(maxWidth: 235), // Kunci lebar agar pas & tidak melar
-        decoration: const BoxDecoration(
-          color: Color(0xFF4CA0FF),
-          borderRadius: BorderRadius.only(
-            topLeft: Radius.circular(16),
-            topRight: Radius.circular(16),
-            bottomLeft: Radius.circular(16),
-            bottomRight: Radius.zero,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            // 1. Tombol Play / Pause Putih di Kiri
-            GestureDetector(
-              onTap: () => _togglePlayAudio(index),
-              child: Container(
-                width: 36,
-                height: 36,
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  isThisPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                  color: const Color(0xFF4CA0FF),
-                  size: 22,
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-
-            // 2. Kolom Kanan: Waveform di Atas, Durasi & Jam di Bawah
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Gelombang Suara (Waveform)
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: List.generate(barHeights.length, (barIdx) {
-                      final double barThreshold = (barIdx + 1) / barHeights.length;
-                      final bool isFilled = isThisPlaying && (currentProgress >= barThreshold);
-
-                      return AnimatedContainer(
-                        duration: const Duration(milliseconds: 100),
-                        width: 2.2,
-                        height: barHeights[barIdx],
-                        decoration: BoxDecoration(
-                          color: isFilled
-                              ? Colors.white
-                              : Colors.white.withOpacity(0.35),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      );
-                    }),
-                  ),
-
-                  const SizedBox(height: 6),
-
-                  // Durasi Detik (Kiri) & Jam Pengiriman (Kanan) Tepat di Bawah Gelombang
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        msg['duration']?.toString() ?? '00:15',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      Text(
-                        msg['time'].toString(),
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 9.5,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -496,6 +389,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         Expanded(
           child: TextField(
             controller: _textController,
+            textInputAction: TextInputAction.send,
             onSubmitted: (_) => _kirimPesanTeks(),
             decoration: const InputDecoration(
               hintText: 'Ketik Pesan....',
@@ -506,69 +400,55 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           ),
         ),
         const SizedBox(width: 8),
-        const Icon(Icons.add_circle_outline_rounded, color: Colors.grey, size: 24),
-        const SizedBox(width: 12),
-        GestureDetector(
-          onTap: _mulaiRekamVN,
-          child: const Icon(Icons.mic_none_rounded, color: Colors.grey, size: 26),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _textController,
+          builder: (context, value, _) {
+            final hasText = value.text.trim().isNotEmpty;
+            if (!hasText && !_isSending) {
+              return GestureDetector(
+                onTap: () {
+                  ScaffoldMessenger.of(context).clearSnackBars();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Fitur voice note segera hadir'),
+                      duration: Duration(seconds: 2),
+                    ),
+                  );
+                },
+                child: const Icon(
+                  Icons.mic_none_rounded,
+                  color: Colors.grey,
+                  size: 26,
+                ),
+              );
+            }
+            return GestureDetector(
+              onTap: _kirimPesanTeks,
+              child: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: const BoxDecoration(
+                  color: Color(0xFF4CA0FF),
+                  shape: BoxShape.circle,
+                ),
+                child: _isSending
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(
+                        Icons.send_rounded,
+                        color: Colors.white,
+                        size: 16,
+                      ),
+              ),
+            );
+          },
         ),
       ],
-    );
-  }
-
-  // Input Bar Mode Merekam VN
-  Widget _buildRecordingBar() {
-    final timerString = '0.${_recordSeconds.toString().padLeft(2, '0')}';
-
-    return Container(
-      height: 46,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        color: const Color(0xFF4CA0FF),
-        borderRadius: BorderRadius.circular(24),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(5),
-            decoration: const BoxDecoration(
-              color: Colors.white24,
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(Icons.mic, color: Colors.white, size: 18),
-          ),
-          const SizedBox(width: 10),
-          Text(
-            timerString,
-            style: const TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.bold,
-              fontSize: 14,
-            ),
-          ),
-          const Spacer(),
-          IconButton(
-            icon: const Icon(Icons.delete_outline, color: Colors.white, size: 22),
-            onPressed: _batalRekamVN,
-            splashRadius: 18,
-          ),
-          GestureDetector(
-            onTap: _kirimVoiceNote,
-            child: Container(
-              padding: const EdgeInsets.all(7),
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.send_rounded,
-                color: Color(0xFF4CA0FF),
-                size: 16,
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
