@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'api_config.dart';
 import 'detail_page.dart';
+import 'services/search_history_service.dart';
 
 class SearchPage extends StatefulWidget {
   final VoidCallback? onBackToHome;
@@ -155,6 +156,7 @@ class _SearchPageState extends State<SearchPage> {
 
   void _bukaDetailKost(Map<String, dynamic> kost) {
     _focusNode.unfocus();
+    SearchHistoryService.addHistory(kost);
     Navigator.push(
       context,
       MaterialPageRoute(

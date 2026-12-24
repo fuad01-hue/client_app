@@ -1,6 +1,13 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'api_config.dart';
+import 'auth_service.dart';
+import 'detail_page.dart';
+import 'detail_pembayaran_page.dart';
 import 'payment_page.dart';
-
+import 'ulasan_saya_page.dart';
 
 class BookingPembayaranPage extends StatefulWidget {
   final Map<String, dynamic>? bookingData;
@@ -12,76 +19,173 @@ class BookingPembayaranPage extends StatefulWidget {
 }
 
 class _BookingPembayaranPageState extends State<BookingPembayaranPage> {
-  // Data daftar booking dinamis
-  late List<Map<String, dynamic>> _bookingList;
+  static const Color _kPrimaryBlue = Color(0xFF157CFD);
+  static const String _kLocalKey = 'booking_history_local_v1';
+
+  static const List<String> _filters = [
+    'Semua',
+    'Menunggu Bayar',
+    'Lunas',
+    'Selesai',
+    'Dibatalkan',
+  ];
+
+  String _selectedFilter = 'Semua';
+  bool _isLoading = true;
+  List<Map<String, dynamic>> _bookingList = [];
 
   @override
   void initState() {
     super.initState();
-    // TODO: Sambungkan ke endpoint booking di http://10.0.2.2/backend_kos/api/ jika sudah tersedia.
-    _bookingList = [
-      {
-        'id': '1',
-        'title': 'Kos Mahanti',
-        'period': 'Masuk: 10 Okt 2026 • 2 Bulan',
-        'total': 'Rp 1.900.000',
-        'status': 'Menunggu Bayar',
-        'badgeBg': const Color(0xFFFEF3C7),
-        'badgeTextColor': const Color(0xFFD97706),
-        'image': 'assets/Kost-mahonti.png',
-        'extraInfo': 'Batas bayar: 11 Okt 2026, 18.00',
-      },
-      {
-        'id': '2',
-        'title': 'Kos Meranti',
-        'period': 'Masuk: 15 Sep 2026 • 12 Bulan',
-        'total': 'Rp 9.200.000',
-        'status': 'Lunas',
-        'badgeBg': const Color(0xFFDCFCE7),
-        'badgeTextColor': const Color(0xFF16A34A),
-        'image': 'assets/Kost-meranti.png',
-      },
-      {
-        'id': '3',
-        'title': 'Kos Mahogani',
-        'period': '1 Mei - 31 Agu 2026',
-        'total': 'Rp 2.000.000',
-        'status': 'Selesai',
-        'badgeBg': const Color(0xFFF1F5F9),
-        'badgeTextColor': const Color(0xFF64748B),
-        'image': 'assets/Kost-Mahogani.png',
-      },
-      {
-        'id': '4',
-        'title': 'Kos Meranti',
-        'period': '1 Januari - 31 Jul 2026',
-        'total': 'Rp 3.500.000',
-        'status': 'Selesai',
-        'badgeBg': const Color(0xFFF1F5F9),
-        'badgeTextColor': const Color(0xFF64748B),
-        'image': 'assets/Kost-meranti.png',
-      },
-    ];
+    _loadBookings();
+  }
 
-    if (widget.bookingData != null) {
-      final data = widget.bookingData!;
-      _bookingList.insert(0, {
-        'id': data['id']?.toString() ?? DateTime.now().millisecondsSinceEpoch.toString(),
-        'title': data['namaKos']?.toString() ?? data['title']?.toString() ?? 'Kost',
-        'period': data['period']?.toString() ?? data['durasi']?.toString() ?? '-',
-        'total': data['total']?.toString() ?? data['totalBayar']?.toString() ?? 'Rp 0',
-        'status': data['status']?.toString() ?? 'Menunggu Bayar',
-        'badgeBg': const Color(0xFFFEF3C7),
-        'badgeTextColor': const Color(0xFFD97706),
-        'image': data['image']?.toString() ?? 'assets/Kost-meranti.png',
-        if (data['extraInfo'] != null) 'extraInfo': data['extraInfo'],
-      });
+  String _normalizeStatus(dynamic raw) {
+    final s = (raw ?? '').toString().trim().toLowerCase();
+    if (s.contains('batal') || s.contains('cancel')) return 'Dibatalkan';
+    if (s.contains('selesai') || s.contains('done') || s.contains('complete')) {
+      return 'Selesai';
+    }
+    if (s.contains('lunas') || s.contains('paid') || s.contains('success')) {
+      return 'Lunas';
+    }
+    return 'Menunggu Bayar';
+  }
+
+  String _formatRupiah(dynamic rawPrice) {
+    final raw = rawPrice?.toString() ?? '';
+    final digits = raw.replaceAll(RegExp(r'[^\d]'), '');
+    final nominal = int.tryParse(digits) ?? 0;
+    if (nominal <= 0) return raw.isNotEmpty ? raw : 'Rp 0';
+    final formatted = nominal.toString().replaceAllMapped(
+          RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
+          (m) => '${m[1]}.',
+        );
+    return 'Rp $formatted';
+  }
+
+  Map<String, dynamic> _normalizeBookingItem(Map<String, dynamic> raw) {
+    final kost = raw['kost'] is Map
+        ? Map<String, dynamic>.from(raw['kost'] as Map)
+        : <String, dynamic>{};
+
+    final title = (raw['title'] ??
+            raw['namaKos'] ??
+            raw['kost_name'] ??
+            kost['name'] ??
+            'Kost')
+        .toString();
+
+    final startDate = (raw['start_date'] ?? raw['check_in'] ?? '').toString();
+    final duration = (raw['duration_months'] ?? raw['durasi'] ?? '').toString();
+    final period = (raw['period']?.toString().trim().isNotEmpty == true)
+        ? raw['period'].toString().trim()
+        : (startDate.isNotEmpty
+            ? 'Masuk: $startDate${duration.isNotEmpty ? ' • $duration Bulan' : ''}'
+            : (duration.isNotEmpty ? '$duration Bulan' : '-'));
+
+    final rawTotal =
+        raw['total'] ?? raw['total_price'] ?? raw['totalBayar'] ?? raw['amount'];
+    final total = _formatRupiah(rawTotal);
+
+    final status = _normalizeStatus(raw['status']);
+    final image = (raw['image'] ??
+            raw['image_url'] ??
+            kost['image_url'] ??
+            'assets/Kost-meranti.png')
+        .toString();
+
+    return {
+      ...raw,
+      'id': (raw['id'] ?? DateTime.now().millisecondsSinceEpoch).toString(),
+      'kost_id': (raw['kost_id'] ?? kost['id'] ?? '').toString(),
+      'title': title,
+      'period': period,
+      'total': total,
+      'status': status,
+      'image': image,
+      'extraInfo': raw['extraInfo'] ?? raw['payment_deadline'],
+      'kostData': kost.isNotEmpty
+          ? kost
+          : {
+              'id': raw['kost_id'],
+              'name': title,
+              'image': image,
+              'price_per_month': raw['price_per_month'] ?? rawTotal,
+            },
+    };
+  }
+
+  Future<List<Map<String, dynamic>>> _readLocalBookings() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_kLocalKey);
+      if (raw == null || raw.isEmpty) return [];
+      final decoded = jsonDecode(raw) as List;
+      return decoded
+          .map((e) =>
+              _normalizeBookingItem(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    } catch (_) {
+      return [];
     }
   }
 
-  // Fungsi Batalkan Booking
-  void _batalkanBooking(String id, String namaKos) {
-    showDialog(
+  Future<void> _saveLocalBookings(List<Map<String, dynamic>> items) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kLocalKey, jsonEncode(items));
+    } catch (_) {}
+  }
+
+  Future<void> _loadBookings() async {
+    setState(() => _isLoading = true);
+
+    List<Map<String, dynamic>> loaded = [];
+    try {
+      final headers = <String, String>{'Accept': 'application/json'};
+      final token = AuthService.authToken;
+      if (token != null && token.isNotEmpty) {
+        headers['Authorization'] = 'Bearer $token';
+      }
+      final response = await http
+          .get(Uri.parse('${ApiConfig.baseUrl}/bookings'), headers: headers)
+          .timeout(const Duration(seconds: 6));
+
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        final List rawList =
+            decoded is List ? decoded : (decoded['data'] as List? ?? []);
+        loaded = rawList
+            .map((e) =>
+                _normalizeBookingItem(Map<String, dynamic>.from(e as Map)))
+            .toList();
+        await _saveLocalBookings(loaded);
+      } else {
+        loaded = await _readLocalBookings();
+      }
+    } catch (_) {
+      loaded = await _readLocalBookings();
+    }
+
+    if (widget.bookingData != null) {
+      final incoming = _normalizeBookingItem(widget.bookingData!);
+      final exists = loaded.any((item) => item['id'] == incoming['id']);
+      if (!exists) {
+        loaded.insert(0, incoming);
+        await _saveLocalBookings(loaded);
+      }
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _bookingList = loaded;
+      _isLoading = false;
+    });
+  }
+
+  Future<void> _batalkanBooking(String id, String namaKos) async {
+    final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -95,33 +199,11 @@ class _BookingPembayaranPageState extends State<BookingPembayaranPage> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx),
+            onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Tidak', style: TextStyle(color: Colors.grey)),
           ),
           ElevatedButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-
-              // Hapus item dari daftar secara instan
-              setState(() {
-                _bookingList.removeWhere((item) => item['id'] == id);
-              });
-
-              // SnackBar melayang rapi
-              ScaffoldMessenger.of(context).clearSnackBars();
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('Pesanan $namaKos berhasil dibatalkan'),
-                  backgroundColor: const Color(0xFFEF4444),
-                  behavior: SnackBarBehavior.floating,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                  duration: const Duration(seconds: 2),
-                ),
-              );
-            },
+            onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFFEF4444),
               shape: RoundedRectangleBorder(
@@ -129,17 +211,123 @@ class _BookingPembayaranPageState extends State<BookingPembayaranPage> {
               ),
               elevation: 0,
             ),
-            child: const Text('Ya, Batalkan', style: TextStyle(color: Colors.white)),
+            child: const Text(
+              'Ya, Batalkan',
+              style: TextStyle(color: Colors.white),
+            ),
           ),
         ],
+      ),
+    );
+
+    if (confirm != true) return;
+
+    // Panggil API cancel jika backend tersedia
+    try {
+      final headers = <String, String>{'Accept': 'application/json'};
+      final token = AuthService.authToken;
+      if (token != null && token.isNotEmpty) {
+        headers['Authorization'] = 'Bearer $token';
+      }
+      await http
+          .post(
+            Uri.parse('${ApiConfig.baseUrl}/bookings/$id/cancel'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 5));
+    } catch (_) {}
+
+    if (!mounted) return;
+    setState(() {
+      final idx = _bookingList.indexWhere((item) => item['id'] == id);
+      if (idx != -1) {
+        _bookingList[idx] = {
+          ..._bookingList[idx],
+          'status': 'Dibatalkan',
+        };
+      }
+    });
+    await _saveLocalBookings(_bookingList);
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Pesanan $namaKos berhasil dibatalkan'),
+        backgroundColor: const Color(0xFFEF4444),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Color _badgeBgFor(String status) {
+    switch (status) {
+      case 'Menunggu Bayar':
+        return const Color(0xFFFEF3C7);
+      case 'Lunas':
+        return const Color(0xFFDCFCE7);
+      case 'Dibatalkan':
+        return const Color(0xFFFEE2E2);
+      default:
+        return const Color(0xFFF1F5F9);
+    }
+  }
+
+  Color _badgeTextFor(String status) {
+    switch (status) {
+      case 'Menunggu Bayar':
+        return const Color(0xFFD97706);
+      case 'Lunas':
+        return const Color(0xFF16A34A);
+      case 'Dibatalkan':
+        return const Color(0xFFDC2626);
+      default:
+        return const Color(0xFF64748B);
+    }
+  }
+
+  Widget _buildThumbnail(String path) {
+    if (path.startsWith('http://') || path.startsWith('https://')) {
+      return Image.network(
+        path,
+        width: 72,
+        height: 66,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => Container(
+          width: 72,
+          height: 66,
+          color: const Color(0xFFF1F5F9),
+          child: const Icon(Icons.home_work_outlined, color: Color(0xFF94A3B8)),
+        ),
+      );
+    }
+    return Image.asset(
+      path,
+      width: 72,
+      height: 66,
+      fit: BoxFit.cover,
+      errorBuilder: (_, __, ___) => Container(
+        width: 72,
+        height: 66,
+        color: const Color(0xFFF1F5F9),
+        child: const Icon(Icons.home_work_outlined, color: Color(0xFF94A3B8)),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final pendingCount =
+        _bookingList.where((e) => e['status'] == 'Menunggu Bayar').length;
+    final filtered = _selectedFilter == 'Semua'
+        ? _bookingList
+        : _bookingList.where((e) => e['status'] == _selectedFilter).toList();
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: const Color(0xFFF4F7FC),
       body: Column(
         children: [
           // Header Biru
@@ -151,17 +339,17 @@ class _BookingPembayaranPageState extends State<BookingPembayaranPage> {
               bottom: 16,
             ),
             decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                colors: [Color(0xFF1E88E5), Color(0xFF42A5F5)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
+              color: _kPrimaryBlue,
               borderRadius: BorderRadius.vertical(bottom: Radius.circular(24)),
             ),
             child: Row(
               children: [
                 IconButton(
-                  icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white, size: 20),
+                  icon: const Icon(
+                    Icons.arrow_back_ios_new,
+                    color: Colors.white,
+                    size: 20,
+                  ),
                   onPressed: () => Navigator.pop(context),
                 ),
                 const SizedBox(width: 8),
@@ -177,24 +365,125 @@ class _BookingPembayaranPageState extends State<BookingPembayaranPage> {
             ),
           ),
 
-          // Daftar Pesan Kos
-          Expanded(
-            child: _bookingList.isEmpty
-                ? const Center(
-                    child: Text(
-                      'Belum ada riwayat booking',
-                      style: TextStyle(color: Colors.grey, fontSize: 14),
+          // Filter Status Horizontal
+          SizedBox(
+            height: 54,
+            child: ListView.separated(
+              padding: const EdgeInsets.fromLTRB(18, 12, 18, 6),
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              itemCount: _filters.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (context, index) {
+                final filter = _filters[index];
+                final active = _selectedFilter == filter;
+                final showBadge =
+                    filter == 'Menunggu Bayar' && pendingCount > 0;
+                final label = showBadge ? '$filter ($pendingCount)' : filter;
+
+                return GestureDetector(
+                  onTap: () => setState(() => _selectedFilter = filter),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: active ? _kPrimaryBlue : Colors.white,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: active ? _kPrimaryBlue : const Color(0xFFE2E8F0),
+                      ),
                     ),
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: active ? Colors.white : const Color(0xFF475569),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+
+          // Daftar Booking / Loading / Empty State
+          Expanded(
+            child: _isLoading
+                ? const Center(
+                    child: CircularProgressIndicator(color: _kPrimaryBlue),
                   )
-                : ListView.separated(
-                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-                    physics: const BouncingScrollPhysics(),
-                    itemCount: _bookingList.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 14),
-                    itemBuilder: (context, index) {
-                      final item = _bookingList[index];
-                      return _buildBookingCard(item);
-                    },
+                : RefreshIndicator(
+                    color: _kPrimaryBlue,
+                    onRefresh: _loadBookings,
+                    child: filtered.isEmpty
+                        ? ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            children: [
+                              SizedBox(
+                                height: MediaQuery.sizeOf(context).height * 0.55,
+                                child: Center(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 36,
+                                    ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          width: 72,
+                                          height: 72,
+                                          decoration: BoxDecoration(
+                                            color:
+                                                _kPrimaryBlue.withOpacity(0.08),
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: Icon(
+                                            Icons.receipt_long_outlined,
+                                            size: 34,
+                                            color:
+                                                _kPrimaryBlue.withOpacity(0.75),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 14),
+                                        const Text(
+                                          'Belum ada transaksi booking',
+                                          style: TextStyle(
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFF0F172A),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          _selectedFilter == 'Semua'
+                                              ? 'Pesanan kost kamu akan muncul di sini setelah melakukan booking.'
+                                              : 'Tidak ada booking dengan status "$_selectedFilter".',
+                                          textAlign: TextAlign.center,
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            color: Color(0xFF64748B),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          )
+                        : ListView.separated(
+                            padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
+                            physics: const AlwaysScrollableScrollPhysics(
+                              parent: BouncingScrollPhysics(),
+                            ),
+                            itemCount: filtered.length,
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(height: 14),
+                            itemBuilder: (context, index) =>
+                                _buildBookingCard(filtered[index]),
+                          ),
                   ),
           ),
         ],
@@ -204,18 +493,21 @@ class _BookingPembayaranPageState extends State<BookingPembayaranPage> {
 
   Widget _buildBookingCard(Map<String, dynamic> item) {
     final status = item['status'] as String;
+    final badgeBg = _badgeBgFor(status);
+    final badgeText = _badgeTextFor(status);
+    final extraInfo = item['extraInfo']?.toString();
 
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFEEF2F6)),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.02),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
+            color: Colors.black.withOpacity(0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
           ),
         ],
       ),
@@ -227,19 +519,8 @@ class _BookingPembayaranPageState extends State<BookingPembayaranPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: Image.asset(
-                  item['image'] as String,
-                  width: 72,
-                  height: 64,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => Container(
-                    width: 72,
-                    height: 64,
-                    color: Colors.grey.shade200,
-                    child: const Icon(Icons.home, color: Colors.grey),
-                  ),
-                ),
+                borderRadius: BorderRadius.circular(12),
+                child: _buildThumbnail(item['image'].toString()),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -247,30 +528,34 @@ class _BookingPembayaranPageState extends State<BookingPembayaranPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Expanded(
                           child: Text(
                             item['title'].toString(),
                             style: const TextStyle(
                               fontSize: 14.5,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.black87,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF0F172A),
                             ),
                           ),
                         ),
+                        const SizedBox(width: 6),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
                           decoration: BoxDecoration(
-                            color: item['badgeBg'] as Color,
-                            borderRadius: BorderRadius.circular(6),
+                            color: badgeBg,
+                            borderRadius: BorderRadius.circular(20),
                           ),
                           child: Text(
                             status,
                             style: TextStyle(
-                              color: item['badgeTextColor'] as Color,
+                              color: badgeText,
                               fontSize: 10.5,
-                              fontWeight: FontWeight.bold,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
                         ),
@@ -279,15 +564,18 @@ class _BookingPembayaranPageState extends State<BookingPembayaranPage> {
                     const SizedBox(height: 4),
                     Text(
                       item['period'].toString(),
-                      style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: Color(0xFF64748B),
+                      ),
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 4),
                     Text(
                       'Total: ${item['total']}',
                       style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.black87,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: _kPrimaryBlue,
                       ),
                     ),
                   ],
@@ -296,12 +584,38 @@ class _BookingPembayaranPageState extends State<BookingPembayaranPage> {
             ],
           ),
 
-          // Teks Tambahan Jika Menunggu Bayar
-          if (item['extraInfo'] != null) ...[
+          // Batas bayar menonjol jika Menunggu Bayar
+          if (status == 'Menunggu Bayar' &&
+              extraInfo != null &&
+              extraInfo.isNotEmpty) ...[
             const SizedBox(height: 10),
-            Text(
-              item['extraInfo'].toString(),
-              style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF7ED),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFFED7AA)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.access_time_rounded,
+                    size: 15,
+                    color: Color(0xFFEA580C),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      extraInfo,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFFC2410C),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
 
@@ -309,81 +623,84 @@ class _BookingPembayaranPageState extends State<BookingPembayaranPage> {
 
           // Tombol Aksi Berdasarkan Status
           if (status == 'Menunggu Bayar') ...[
-            SizedBox(
-              width: double.infinity,
-              height: 40,
-              child: ElevatedButton(
-                onPressed: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => PaymentPage(
-                        kostName: item['title'].toString(),
-                        nominal: item['total'].toString(),
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 40,
+                    child: OutlinedButton(
+                      onPressed: () => _batalkanBooking(
+                        item['id'].toString(),
+                        item['title'].toString(),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: Color(0xFFEF4444)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      child: const Text(
+                        'Batal Booking',
+                        style: TextStyle(
+                          color: Color(0xFFEF4444),
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12.5,
+                        ),
                       ),
                     ),
-                  );
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1E88E5),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  elevation: 0,
-                ),
-                child: const Text(
-                  'Bayar Sekarang',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 13,
                   ),
                 ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              height: 40,
-              child: OutlinedButton(
-                onPressed: () => _batalkanBooking(
-                  item['id'].toString(),
-                  item['title'].toString(),
-                ),
-                style: OutlinedButton.styleFrom(
-                  side: const BorderSide(color: Color(0xFFEF4444)),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: SizedBox(
+                    height: 40,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => PaymentPage(
+                              kostName: item['title'].toString(),
+                              nominal: item['total'].toString(),
+                            ),
+                          ),
+                        );
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: _kPrimaryBlue,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        elevation: 0,
+                      ),
+                      child: const Text(
+                        'Bayar Sekarang',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-                child: const Text(
-                  'Batal Booking',
-                  style: TextStyle(
-                    color: Color(0xFFEF4444),
-                    fontWeight: FontWeight.bold,
-                    fontSize: 13,
-                  ),
-                ),
-              ),
+              ],
             ),
           ] else if (status == 'Lunas') ...[
             SizedBox(
               width: double.infinity,
-              height: 38,
+              height: 40,
               child: OutlinedButton(
                 onPressed: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: const Text('Membuka Invoice Pembayaran...'),
-                      behavior: SnackBarBehavior.floating,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const DetailPembayaranPage(),
                     ),
                   );
                 },
                 style: OutlinedButton.styleFrom(
-                  side: const BorderSide(color: Color(0xFF1E88E5)),
+                  side: const BorderSide(color: _kPrimaryBlue),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(10),
                   ),
@@ -391,45 +708,69 @@ class _BookingPembayaranPageState extends State<BookingPembayaranPage> {
                 child: const Text(
                   'Lihat Detail & Invoice',
                   style: TextStyle(
-                    color: Color(0xFF1E88E5),
-                    fontWeight: FontWeight.bold,
+                    color: _kPrimaryBlue,
+                    fontWeight: FontWeight.w700,
                     fontSize: 13,
                   ),
                 ),
               ),
             ),
-          ] else ...[
-            // Status Selesai -> Pesan Lagi
-            SizedBox(
-              width: double.infinity,
-              height: 38,
-              child: OutlinedButton(
-                onPressed: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => PaymentPage(
-                        kostName: item['title'].toString(),
-                        nominal: item['total'].toString(),
+          ] else if (status == 'Selesai') ...[
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 40,
+                    child: OutlinedButton(
+                      onPressed: () {
+                        final kostData = item['kostData'] is Map
+                            ? Map<String, dynamic>.from(item['kostData'] as Map)
+                            : {'name': item['title'], 'image': item['image']};
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) =>
+                                DetailPage(kostData: kostData),
+                          ),
+                        );
+                      },
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: _kPrimaryBlue),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      child: const Text(
+                        'Pesan lagi',
+                        style: TextStyle(
+                          color: _kPrimaryBlue,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                        ),
                       ),
                     ),
-                  );
-                },
-                style: OutlinedButton.styleFrom(
-                  side: const BorderSide(color: Color(0xFF1E88E5)),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
                   ),
                 ),
-                child: const Text(
-                  'Pesan lagi',
-                  style: TextStyle(
-                    color: Color(0xFF1E88E5),
-                    fontWeight: FontWeight.bold,
-                    fontSize: 13,
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const UlasanSayaPage(),
+                      ),
+                    );
+                  },
+                  child: const Text(
+                    'Beri Ulasan',
+                    style: TextStyle(
+                      color: _kPrimaryBlue,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 12.5,
+                    ),
                   ),
                 ),
-              ),
+              ],
             ),
           ],
         ],

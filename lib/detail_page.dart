@@ -6,27 +6,7 @@ import 'api_config.dart';
 import 'booking_page.dart';
 import 'chat/chat_room_page.dart';
 import 'services/chat_service.dart';
-
-class _ReviewItem {
-  final String name;
-  final double rating;
-  final String date;
-  final String comment;
-
-  const _ReviewItem({
-    required this.name,
-    required this.rating,
-    required this.date,
-    required this.comment,
-  });
-
-  String get initials {
-    final parts = name.trim().split(RegExp(r'\s+'));
-    if (parts.isEmpty) return 'U';
-    if (parts.length == 1) return parts[0].substring(0, 1).toUpperCase();
-    return (parts[0][0] + parts[1][0]).toUpperCase();
-  }
-}
+import 'services/review_service.dart';
 
 class DetailPage extends StatefulWidget {
   final Map<String, dynamic> kostData;
@@ -46,37 +26,14 @@ class _DetailPageState extends State<DetailPage> {
 
   late bool _isFavorite;
   List<Map<String, dynamic>> _recommendations = [];
+  List<ReviewModel> _reviews = [];
+  bool _isLoadingReviews = true;
 
-  static const List<_ReviewItem> _sampleReviews = [
-    _ReviewItem(
-      name: 'Rizky Pratama',
-      rating: 5.0,
-      date: '12 Des 2026',
-      comment:
-          'Kamarnya bersih, AC dingin, dan lingkungan sekitar tenang. Pemilik kost juga ramah dan cepat merespons.',
-    ),
-    _ReviewItem(
-      name: 'Siti Aisyah',
-      rating: 4.5,
-      date: '3 Des 2026',
-      comment:
-          'Lokasi strategis dekat kampus dan warung makan. WiFi stabil untuk kuliah online maupun kerja.',
-    ),
-    _ReviewItem(
-      name: 'Budi Santoso',
-      rating: 4.5,
-      date: '25 Nov 2026',
-      comment:
-          'Harga sepadan dengan fasilitas yang didapat. Parkiran motor aman dan ada CCTV.',
-    ),
-    _ReviewItem(
-      name: 'Nadia Putri',
-      rating: 5.0,
-      date: '14 Nov 2026',
-      comment:
-          'Sangat nyaman untuk tinggal jangka panjang, air lancar dan area bersama selalu terjaga kebersihannya.',
-    ),
-  ];
+  double get _averageRating {
+    if (_reviews.isEmpty) return 0.0;
+    final sum = _reviews.fold<double>(0, (acc, r) => acc + r.rating);
+    return sum / _reviews.length;
+  }
 
   @override
   void initState() {
@@ -84,7 +41,21 @@ class _DetailPageState extends State<DetailPage> {
     _isFavorite = widget.kostData['isFavorite'] == true ||
         widget.kostData['is_favorite'] == 1 ||
         widget.kostData['is_favorite'] == true;
+    _fetchReviews();
     _fetchRecommendations();
+  }
+
+  Future<void> _fetchReviews() async {
+    final kostId = (widget.kostData['id'] ?? widget.kostData['kost_id'] ?? '')
+        .toString();
+    final kostName = widget.kostData['name']?.toString();
+    final loaded =
+        await ReviewService.getKostReviews(kostId, kostName: kostName);
+    if (!mounted) return;
+    setState(() {
+      _reviews = loaded;
+      _isLoadingReviews = false;
+    });
   }
 
   Future<void> _fetchRecommendations() async {
@@ -183,10 +154,10 @@ class _DetailPageState extends State<DetailPage> {
                     child: ListView.separated(
                       controller: scrollController,
                       physics: const BouncingScrollPhysics(),
-                      itemCount: _sampleReviews.length,
+                      itemCount: _reviews.length,
                       separatorBuilder: (_, __) => const SizedBox(height: 10),
                       itemBuilder: (_, index) =>
-                          _buildReviewCard(_sampleReviews[index]),
+                          _buildReviewCard(_reviews[index]),
                     ),
                   ),
                 ],
@@ -198,7 +169,7 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  Widget _buildReviewCard(_ReviewItem review) {
+  Widget _buildReviewCard(ReviewModel review) {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -229,7 +200,7 @@ class _DetailPageState extends State<DetailPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      review.name,
+                      review.userName,
                       style: const TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w700,
@@ -270,15 +241,46 @@ class _DetailPageState extends State<DetailPage> {
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          Text(
-            review.comment,
-            style: const TextStyle(
-              fontSize: 12.5,
-              color: Color(0xFF475569),
-              height: 1.45,
+          if (review.tags.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: review.tags
+                  .map(
+                    (tag) => Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _kPrimaryBlue.withOpacity(0.08),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        tag,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: _kPrimaryBlue,
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(),
             ),
-          ),
+          ],
+          if (review.comment.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              review.comment,
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: Color(0xFF475569),
+                height: 1.45,
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -899,9 +901,11 @@ class _DetailPageState extends State<DetailPage> {
                             color: Color(0xFFF59E0B),
                           ),
                           const SizedBox(width: 4),
-                          const Text(
-                            '4.7 (12)',
-                            style: TextStyle(
+                          Text(
+                            _reviews.isEmpty
+                                ? 'Belum ada ulasan'
+                                : '${_averageRating.toStringAsFixed(1)} (${_reviews.length})',
+                            style: const TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w700,
                               color: Color(0xFF1E293B),
@@ -1191,85 +1195,131 @@ class _DetailPageState extends State<DetailPage> {
                               color: Color(0xFF0F172A),
                             ),
                           ),
-                          TextButton(
-                            onPressed: () => _showAllReviewsSheet(context),
-                            style: TextButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 4,
+                          if (_reviews.isNotEmpty)
+                            TextButton(
+                              onPressed: () => _showAllReviewsSheet(context),
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               ),
-                              minimumSize: Size.zero,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              child: const Text(
+                                'Lihat semua',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: _kPrimaryBlue,
+                                ),
+                              ),
                             ),
-                            child: const Text(
-                              'Lihat semua',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      if (_isLoadingReviews)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 16),
+                          child: Center(
+                            child: SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
                                 color: _kPrimaryBlue,
                               ),
                             ),
                           ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      // Ringkasan Rating
-                      Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: const Color(0xFFE2E8F0),
-                            width: 1,
+                        )
+                      else if (_reviews.isEmpty)
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: const Color(0xFFE2E8F0),
+                              width: 1,
+                            ),
+                          ),
+                          child: const Text(
+                            'Belum ada ulasan untuk kost ini',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                        )
+                      else ...[
+                        // Ringkasan Rating
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: const Color(0xFFE2E8F0),
+                              width: 1,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Text(
+                                _averageRating.toStringAsFixed(1),
+                                style: const TextStyle(
+                                  fontSize: 34,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF0F172A),
+                                  height: 1,
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: List.generate(5, (index) {
+                                      final starVal = index + 1;
+                                      IconData icon;
+                                      if (_averageRating >= starVal) {
+                                        icon = Icons.star_rounded;
+                                      } else if (_averageRating >=
+                                          starVal - 0.5) {
+                                        icon = Icons.star_half_rounded;
+                                      } else {
+                                        icon = Icons.star_border_rounded;
+                                      }
+                                      return Icon(
+                                        icon,
+                                        color: const Color(0xFFF59E0B),
+                                        size: 20,
+                                      );
+                                    }),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Berdasarkan ${_reviews.length} ulasan penghuni',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: Color(0xFF64748B),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ),
                         ),
-                        child: Row(
-                          children: [
-                            const Text(
-                              '4.7',
-                              style: TextStyle(
-                                fontSize: 34,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFF0F172A),
-                                height: 1,
-                              ),
-                            ),
-                            const SizedBox(width: 14),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: List.generate(5, (index) {
-                                    return Icon(
-                                      index < 4
-                                          ? Icons.star_rounded
-                                          : Icons.star_half_rounded,
-                                      color: const Color(0xFFF59E0B),
-                                      size: 20,
-                                    );
-                                  }),
-                                ),
-                                const SizedBox(height: 4),
-                                const Text(
-                                  'Berdasarkan 12 ulasan penghuni',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: Color(0xFF64748B),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      ..._sampleReviews
-                          .take(2)
-                          .map((r) => Padding(
-                                padding: const EdgeInsets.only(bottom: 10),
-                                child: _buildReviewCard(r),
-                              )),
+                        const SizedBox(height: 12),
+                        ..._reviews
+                            .take(2)
+                            .map((r) => Padding(
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: _buildReviewCard(r),
+                                )),
+                      ],
                     ],
                   ),
                 ),
