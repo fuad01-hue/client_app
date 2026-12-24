@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../api_config.dart';
@@ -197,26 +198,29 @@ class ReviewService {
   }) async {
     List<ReviewModel> remote = [];
     if (kostId.isNotEmpty) {
+      final url = Uri.parse('${ApiConfig.baseUrl}/kosts/$kostId/reviews');
       try {
         final response = await http
-            .get(
-              Uri.parse('${ApiConfig.baseUrl}/kosts/$kostId/reviews'),
-              headers: _headers(),
-            )
+            .get(url, headers: _headers())
             .timeout(const Duration(seconds: 6));
+        debugPrint(
+          '[ReviewService] GET $url -> ${response.statusCode}: ${response.body}',
+        );
         if (response.statusCode == 200) {
           final decoded = jsonDecode(response.body);
           final List rawList = decoded is List
               ? decoded
-              : (decoded['data'] as List? ??
-                  decoded['reviews'] as List? ??
+              : (decoded['reviews'] as List? ??
+                  decoded['data'] as List? ??
                   []);
           remote = rawList
               .map((e) =>
                   ReviewModel.fromMap(Map<String, dynamic>.from(e as Map)))
               .toList();
         }
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[ReviewService] GET $url error: $e');
+      }
     }
 
     if (remote.isNotEmpty) {
@@ -282,9 +286,9 @@ class ReviewService {
     final dateText = 'Diulas ${formatToday()}';
 
     final body = jsonEncode({
-      'kost_id': kostId,
+      'kost_id': int.tryParse(kostId) ?? kostId,
       'rating': rating,
-      'comment': comment,
+      'komentar': comment,
       'tags': tags,
     });
 
@@ -301,6 +305,10 @@ class ReviewService {
               .post(url, headers: _headers(), body: body)
               .timeout(const Duration(seconds: 6));
 
+      debugPrint(
+        '[ReviewService] ${isUpdate ? 'PUT' : 'POST'} $url -> ${response.statusCode}: ${response.body}',
+      );
+
       if (response.statusCode == 200 || response.statusCode == 201) {
         final decoded = jsonDecode(response.body);
         final data = decoded is Map ? (decoded['data'] ?? decoded) : null;
@@ -308,7 +316,8 @@ class ReviewService {
           savedId = data['id'].toString();
         }
       }
-    } catch (_) {
+    } catch (e) {
+      debugPrint('[ReviewService] submitOrUpdateReview error: $e');
       // Tetap simpan ke cache lokal jika server offline/timeout
     }
 

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'main_screen.dart';
 
@@ -9,22 +9,202 @@ class DetailPembayaranPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // TODO: Kirim/ambil data transaksi dari http://10.0.2.2/backend_kos/api/ jika endpoint booking sudah tersedia.
     final currentUser = FirebaseAuth.instance.currentUser;
-    // Data dinamis dari booking sebelumnya dengan fallback aman
-    final idTransaksi = paymentData?['idTransaksi']?.toString() ?? 'KOS-20260817-007';
-    final metodePembayaran = paymentData?['metodePembayaran']?.toString() ?? 'Transfer Bank';
-    final status = paymentData?['status']?.toString() ?? 'Lunas';
-    final namaKos = paymentData?['namaKos']?.toString() ?? 'Kos Mahogani';
-    final penyewa = paymentData?['penyewa']?.toString() ??
-        (currentUser?.displayName?.trim().isNotEmpty == true
-            ? currentUser!.displayName!.trim()
-            : (currentUser?.email ?? 'Penyewa'));
-    final lokasi = paymentData?['lokasi']?.toString() ?? 'Lhokseumawe';
-    final tipeSewa = paymentData?['tipeSewa']?.toString() ?? 'Bulanan';
-    final biayaLayanan = paymentData?['biayaLayanan']?.toString() ?? 'Gratis';
-    final totalBayar = paymentData?['totalBayar']?.toString() ?? 'Rp 0';
-    final tanggal = paymentData?['tanggal']?.toString() ?? '-';
+    final data = paymentData ?? const <String, dynamic>{};
+    final kost = data['kost'] is Map
+        ? Map<String, dynamic>.from(data['kost'] as Map)
+        : (data['kostData'] is Map
+            ? Map<String, dynamic>.from(data['kostData'] as Map)
+            : <String, dynamic>{});
+    final List transactions =
+        data['transactions'] is List ? data['transactions'] as List : const [];
+    final Map<String, dynamic> trx = transactions.isNotEmpty &&
+            transactions.first is Map
+        ? Map<String, dynamic>.from(transactions.first as Map)
+        : <String, dynamic>{};
+
+    String str(dynamic v) => v == null ? '' : v.toString().trim();
+    String firstNonEmpty(List<dynamic> values, {String fallback = '-'}) {
+      for (final v in values) {
+        final s = str(v);
+        if (s.isNotEmpty && s != 'null') return s;
+      }
+      return fallback;
+    }
+
+    int toInt(dynamic v) {
+      if (v == null) return 0;
+      if (v is num) return v.round();
+      final s = v.toString();
+      if (s.trim().startsWith('Rp')) {
+        return int.tryParse(s.replaceAll(RegExp(r'[^\d]'), '')) ?? 0;
+      }
+      return double.tryParse(s)?.round() ??
+          int.tryParse(s.replaceAll(RegExp(r'[^\d]'), '')) ??
+          0;
+    }
+
+    String formatRupiah(int nominal) {
+      final formatted = nominal.toString().replaceAllMapped(
+            RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
+            (m) => '${m[1]}.',
+          );
+      return 'Rp $formatted';
+    }
+
+    const bulan = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+      'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+    ];
+    String formatTanggal(String raw, {bool withTime = false}) {
+      final dt = DateTime.tryParse(raw)?.toLocal();
+      if (dt == null) return raw;
+      final base = '${dt.day} ${bulan[dt.month - 1]} ${dt.year}';
+      if (!withTime) return base;
+      final hh = dt.hour.toString().padLeft(2, '0');
+      final mm = dt.minute.toString().padLeft(2, '0');
+      return '$base, $hh:$mm';
+    }
+
+    // ID Transaksi: transactions[0].order_id -> order_id -> #AYOKOST-{id}
+    final bookingId = str(data['id']);
+    final idTransaksi = firstNonEmpty(
+      [trx['order_id'], data['order_id']],
+      fallback: bookingId.isNotEmpty ? '#AYOKOST-$bookingId' : '-',
+    );
+
+    // Tanggal / waktu
+    final createdAt = str(data['created_at']);
+    final masuk = firstNonEmpty([data['tanggal_masuk'], data['start_date']],
+        fallback: '');
+    final keluar = firstNonEmpty([data['tanggal_keluar'], data['end_date']],
+        fallback: '');
+    final String tanggal;
+    if (createdAt.isNotEmpty) {
+      tanggal = formatTanggal(
+        firstNonEmpty([trx['paid_at'], createdAt]),
+        withTime: true,
+      );
+    } else if (masuk.isNotEmpty) {
+      tanggal = keluar.isNotEmpty
+          ? '${formatTanggal(masuk)} - ${formatTanggal(keluar)}'
+          : formatTanggal(masuk);
+    } else {
+      tanggal = '-';
+    }
+    final periodeSewa = masuk.isNotEmpty
+        ? (keluar.isNotEmpty
+            ? '${formatTanggal(masuk)} - ${formatTanggal(keluar)}'
+            : formatTanggal(masuk))
+        : '-';
+
+    final metodePembayaran = firstNonEmpty([
+      data['metode_pembayaran'],
+      data['payment_method'],
+      trx['payment_method'],
+      data['metodePembayaran'],
+    ]);
+
+    // Status: lunas / menunggu_bayar / selesai / dibatalkan
+    final rawStatus = firstNonEmpty(
+      [data['status_raw'], data['status']],
+      fallback: '',
+    ).toLowerCase();
+    final String status;
+    if (rawStatus.contains('lunas') || rawStatus.contains('paid')) {
+      status = 'Lunas';
+    } else if (rawStatus.contains('selesai') ||
+        rawStatus.contains('complete')) {
+      status = 'Selesai';
+    } else if (rawStatus.contains('batal') || rawStatus.contains('cancel')) {
+      status = 'Dibatalkan';
+    } else if (rawStatus.isNotEmpty) {
+      status = 'Menunggu Bayar';
+    } else {
+      status = '-';
+    }
+    final Color statusBg;
+    final Color statusFg;
+    switch (status) {
+      case 'Lunas':
+      case 'Selesai':
+        statusBg = const Color(0xFFDCFCE7);
+        statusFg = const Color(0xFF14532D);
+        break;
+      case 'Dibatalkan':
+        statusBg = const Color(0xFFFEE2E2);
+        statusFg = const Color(0xFFDC2626);
+        break;
+      default:
+        statusBg = const Color(0xFFFEF3C7);
+        statusFg = const Color(0xFFD97706);
+    }
+
+    final namaKos = firstNonEmpty([
+      kost['name'],
+      kost['nama'],
+      data['nama_kos'],
+      data['title'],
+      data['namaKos'],
+    ]);
+
+    final penyewa = firstNonEmpty([
+      data['tenant_name'],
+      data['nama_penyewa'],
+      data['penyewa'],
+      currentUser?.displayName,
+      currentUser?.email,
+    ]);
+
+    final alamat = firstNonEmpty([kost['address'], kost['alamat']],
+        fallback: '');
+    final kota = str(kost['city']);
+    final lokasi = alamat.isNotEmpty && kota.isNotEmpty
+        ? '$alamat, $kota'
+        : firstNonEmpty([alamat, kota, data['lokasi']]);
+
+    // Tipe sewa & durasi
+    final tipeRaw = firstNonEmpty([data['tipe_sewa'], data['tipeSewa']],
+        fallback: '').toLowerCase();
+    final durasi = toInt(data['durasi']) > 0
+        ? toInt(data['durasi'])
+        : toInt(data['durasi_bulan']);
+    final String tipeSewa;
+    if (tipeRaw.isEmpty) {
+      tipeSewa = '-';
+    } else {
+      final label = tipeRaw == 'harian'
+          ? 'Harian'
+          : tipeRaw == 'mingguan'
+              ? 'Mingguan'
+              : 'Bulanan';
+      final unit = tipeRaw == 'harian'
+          ? 'Hari'
+          : tipeRaw == 'mingguan'
+              ? 'Minggu'
+              : 'Bulan';
+      tipeSewa = durasi > 0 ? '$label \u2022 $durasi $unit' : label;
+    }
+
+    final biayaLayanan = firstNonEmpty([data['biayaLayanan']],
+        fallback: 'Gratis');
+
+    // Total bayar
+    int totalInt = 0;
+    for (final v in [
+      data['total_harga'],
+      data['total_biaya'],
+      trx['amount'],
+      data['amount'],
+      data['monthly_price'],
+    ]) {
+      final n = toInt(v);
+      if (n > 0) {
+        totalInt = n;
+        break;
+      }
+    }
+    final totalBayar = totalInt > 0 ? formatRupiah(totalInt) : '-';
 
     return Scaffold(
       backgroundColor: const Color(0xFFF4F7FC),
@@ -190,13 +370,13 @@ class DetailPembayaranPage extends StatelessWidget {
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFFDCFCE7),
+                                  color: statusBg,
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                                 child: Text(
                                   status,
                                   style: TextStyle(fontFamily: 'Poppins', 
-                                    color: const Color(0xFF14532D),
+                                    color: statusFg,
                                     fontSize: 11,
                                     fontWeight: FontWeight.w600,
                                   ),
@@ -211,13 +391,15 @@ class DetailPembayaranPage extends StatelessWidget {
 
                           _buildDetailRow(label: 'Nama Kos', value: namaKos),
                           const SizedBox(height: 12),
-                          _buildDetailRow(label: 'penyewa', value: penyewa),
+                          _buildDetailRow(label: 'Penyewa', value: penyewa),
                           const SizedBox(height: 12),
                           _buildDetailRow(label: 'Lokasi', value: lokasi),
                           const SizedBox(height: 12),
-                          _buildDetailRow(label: 'tipe sewa', value: tipeSewa),
+                          _buildDetailRow(label: 'Tipe Sewa', value: tipeSewa),
                           const SizedBox(height: 12),
-                          _buildDetailRow(label: 'Biaya layanan', value: biayaLayanan),
+                          _buildDetailRow(label: 'Periode Sewa', value: periodeSewa),
+                          const SizedBox(height: 12),
+                          _buildDetailRow(label: 'Biaya Layanan', value: biayaLayanan),
 
                           const SizedBox(height: 14),
                           const Divider(color: Color(0xFFE5E7EB), thickness: 1, height: 1),

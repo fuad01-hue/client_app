@@ -303,14 +303,43 @@ class _BookingPageState extends State<BookingPage> {
                     Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (context) => PaymentPage(
-                        kostData: widget.kostData,
-                        namaPenyewa: _namaController.text.trim(),
-                        jadwalMasuk: _formatTanggalIndo(_jadwalMasuk),
-                        jadwalKeluar: _formatTanggalIndo(_jadwalKeluar),
-                        kostName: namaKos.toString(),
-                        nominal: hargaKos.toString(), // <-- WAJIB TAMBAHKAN INI AGAR HARGA TERKIRIM
-                      ),
+                      builder: (context) {
+                        final tipe = _tipeSewa.toLowerCase();
+                        final int durasiValue = tipe == 'harian'
+                            ? ((_jadwalMasuk != null && _jadwalKeluar != null)
+                                ? _jadwalKeluar!
+                                    .difference(_jadwalMasuk!)
+                                    .inDays
+                                    .clamp(1, 365)
+                                : 1)
+                            : tipe == 'mingguan'
+                                ? _durasiMinggu
+                                : _durasiBulan;
+                        final int totalHargaInt = int.tryParse(
+                              hargaKos
+                                  .toString()
+                                  .replaceAll(RegExp(r'[^\d]'), ''),
+                            ) ??
+                            0;
+                        return PaymentPage(
+                          kostData: widget.kostData,
+                          namaPenyewa: _namaController.text.trim(),
+                          noTelepon: _teleponController.text.trim(),
+                          jadwalMasuk: _jadwalMasuk != null
+                              ? '${_jadwalMasuk!.year.toString().padLeft(4, '0')}-${_jadwalMasuk!.month.toString().padLeft(2, '0')}-${_jadwalMasuk!.day.toString().padLeft(2, '0')}'
+                              : null,
+                          jadwalKeluarIso: _jadwalKeluar != null
+                              ? '${_jadwalKeluar!.year.toString().padLeft(4, '0')}-${_jadwalKeluar!.month.toString().padLeft(2, '0')}-${_jadwalKeluar!.day.toString().padLeft(2, '0')}'
+                              : null,
+                          jadwalKeluar: _formatTanggalIndo(_jadwalKeluar),
+                          tipeSewa: tipe,
+                          durasi: durasiValue,
+                          durasiBulan: tipe == 'bulanan' ? _durasiBulan : null,
+                          totalHarga: totalHargaInt,
+                          kostName: namaKos.toString(),
+                          nominal: hargaKos.toString(),
+                        );
+                      },
                     ),
                   );
                   },

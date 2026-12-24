@@ -2,8 +2,10 @@ import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
 import 'api_config.dart';
 import 'booking_page.dart';
+import 'cek_ongkir_page.dart';
 import 'chat/chat_room_page.dart';
 import 'services/chat_service.dart';
 import 'services/review_service.dart';
@@ -94,6 +96,47 @@ class _DetailPageState extends State<DetailPage> {
       }
     } catch (_) {
       // Abaikan jika gagal mengambil rekomendasi
+    }
+  }
+
+  Future<void> _openGoogleMaps(String lokasiText) async {
+    final lat = double.tryParse(
+      (widget.kostData['latitude'] ?? widget.kostData['lat'] ?? '').toString(),
+    );
+    final lng = double.tryParse(
+      (widget.kostData['longitude'] ?? widget.kostData['lng'] ?? '').toString(),
+    );
+
+    final Uri mapsUri;
+    if (lat != null && lng != null && (lat != 0 || lng != 0)) {
+      mapsUri = Uri.parse(
+        'https://www.google.com/maps/search/?api=1&query=$lat,$lng',
+      );
+    } else {
+      final fallbackQuery = lokasiText.trim().isNotEmpty
+          ? lokasiText.trim()
+          : (widget.kostData['name']?.toString() ?? 'Kost');
+      mapsUri = Uri.parse(
+        'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(fallbackQuery)}',
+      );
+    }
+
+    try {
+      final launched = await launchUrl(
+        mapsUri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Tidak dapat membuka Google Maps')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Tidak dapat membuka Google Maps')),
+        );
+      }
     }
   }
 
@@ -290,19 +333,23 @@ class _DetailPageState extends State<DetailPage> {
     BuildContext context,
     Map<String, dynamic> item,
   ) {
-    final imageUrl = item['image_url']?.toString().trim() ?? '';
+    final imageUrl = _resolveImageUrl(item);
     final fallbackAsset = _getFallbackAssetFor(item);
     final name = item['name']?.toString() ?? 'Kost';
     final type = (item['type']?.toString().trim().isNotEmpty == true)
         ? item['type'].toString().trim()
         : 'Umum';
-    final city = item['city']?.toString().trim() ?? '';
-    final address = item['address']?.toString().trim() ?? '';
-    final loc = city.isNotEmpty
-        ? city
-        : (address.isNotEmpty
-            ? address
-            : (item['location']?.toString() ?? 'Lhokseumawe'));
+    final city = (item['city'] ?? item['kota'])?.toString().trim() ?? '';
+    final address =
+        (item['address'] ?? item['alamat'] ?? item['lokasi'])?.toString().trim() ??
+            '';
+    final loc = address.isNotEmpty && city.isNotEmpty
+        ? '$address, $city'
+        : (city.isNotEmpty
+            ? city
+            : (address.isNotEmpty
+                ? address
+                : (item['location']?.toString() ?? '')));
     final price = _formatRupiah(item['price_per_month'] ?? item['price']);
 
     return GestureDetector(
@@ -649,6 +696,57 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
+  String _resolveImageUrl(Map<String, dynamic> data) {
+    final candidates = [
+      data['image_url']?.toString().trim() ?? '',
+      data['image']?.toString().trim() ?? '',
+    ];
+    for (final raw in candidates) {
+      if (raw.isEmpty) continue;
+      if (raw.startsWith('http://') || raw.startsWith('https://')) {
+        return raw;
+      }
+      if (!raw.startsWith('assets/')) {
+        final origin = ApiConfig.baseUrl.replaceFirst(RegExp(r'/api/?$'), '');
+        final normalized = raw.startsWith('/') ? raw : '/$raw';
+        return '$origin$normalized';
+      }
+    }
+    return '';
+  }
+
+  List<String> _resolveGalleryPhotos(
+    Map<String, dynamic> data,
+    String heroImageUrl,
+    String fallbackAsset,
+  ) {
+    final photos = <String>[];
+    if (heroImageUrl.isNotEmpty) {
+      photos.add(heroImageUrl);
+    }
+
+    final rawGallery = data['photos'] ?? data['gallery'] ?? data['images'];
+    if (rawGallery is List) {
+      for (final item in rawGallery) {
+        final raw = item?.toString().trim() ?? '';
+        if (raw.isEmpty) continue;
+        final resolved = (raw.startsWith('http://') || raw.startsWith('https://'))
+            ? raw
+            : (raw.startsWith('assets/')
+                ? raw
+                : '${ApiConfig.baseUrl.replaceFirst(RegExp(r'/api/?$'), '')}${raw.startsWith('/') ? raw : '/$raw'}');
+        if (!photos.contains(resolved)) {
+          photos.add(resolved);
+        }
+      }
+    }
+
+    if (photos.isEmpty) {
+      photos.add(fallbackAsset);
+    }
+    return photos;
+  }
+
   Widget _buildHeroImage(String imageUrl, String fallbackAsset, double height) {
     if (imageUrl.isNotEmpty && imageUrl.startsWith('http')) {
       return Image.network(
@@ -689,7 +787,7 @@ class _DetailPageState extends State<DetailPage> {
     final heroHeight = (size.height * 0.34).clamp(240.0, 310.0);
 
     final kostData = widget.kostData;
-    final imageUrl = kostData['image_url']?.toString().trim() ?? '';
+    final imageUrl = _resolveImageUrl(kostData);
     final fallbackAsset = _getFallbackAsset();
     final hargaFormatted =
         _formatRupiah(kostData['price_per_month'] ?? kostData['price']);
@@ -707,11 +805,11 @@ class _DetailPageState extends State<DetailPage> {
     final description = kostData['description']?.toString().trim() ?? '';
     final availableInt = int.tryParse(availableRooms) ?? 0;
 
-    final List<String> interiorPhotos = [
-      'assets/Interior-kamar.png',
-      'assets/Interior-kamar.png',
-      'assets/Interior-kamar.png',
-    ];
+    final List<String> interiorPhotos = _resolveGalleryPhotos(
+      kostData,
+      imageUrl,
+      fallbackAsset,
+    );
 
     final List<String> fasilitas = _parseFacilities(kostData['facilities']);
 
@@ -885,6 +983,72 @@ class _DetailPageState extends State<DetailPage> {
                               ),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+
+                      const SizedBox(height: 10),
+
+                      // Tombol Google Maps & Cek Ongkir Pindahan
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: () => _openGoogleMaps(lokasiText),
+                            icon: const Icon(Icons.map_outlined, size: 16),
+                            label: const Text(
+                              'Buka Google Maps',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: _kPrimaryBlue,
+                              side: const BorderSide(color: _kPrimaryBlue),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => CekOngkirPage(
+                                    initialDestinationHint: lokasiText,
+                                  ),
+                                ),
+                              );
+                            },
+                            icon: const Icon(
+                              Icons.local_shipping_outlined,
+                              size: 16,
+                            ),
+                            label: const Text(
+                              'Cek Ongkir Pindahan',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF0F766E),
+                              side: const BorderSide(color: Color(0xFF0F766E)),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
                             ),
                           ),
                         ],

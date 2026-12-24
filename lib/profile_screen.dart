@@ -7,6 +7,7 @@ import 'halaman_login.dart';
 import 'edit_profil_page.dart';
 import 'riwayat_pencarian_page.dart';
 import 'booking_pembayaran_page.dart';
+import 'cek_ongkir_page.dart';
 import 'ulasan_saya_page.dart';
 import 'setting_notifikasi_page.dart';
 import 'ubah_kata_sandi_page.dart';
@@ -328,6 +329,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     Navigator.push(
                       context,
                       MaterialPageRoute(builder: (context) => const UlasanSayaPage()),
+                    );
+                  },
+                ),
+                _buildMenuItem(
+                  icon: Icons.local_shipping_outlined,
+                  title: 'Cek Ongkir Pindahan',
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => const CekOngkirPage()),
                     );
                   },
                 ),

@@ -7,6 +7,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api_config.dart';
+import 'notification_service.dart';
 
 /// Layanan autentikasi menggunakan Firebase Auth + sinkronisasi ke backend Laravel (ayokost-backend).
 /// Tetap mengembalikan `null` jika berhasil, atau pesan error (String) jika gagal.
@@ -151,6 +152,11 @@ class AuthService {
                     'User'),
           );
           await prefs.setString(_keyUserEmail, user.email ?? '');
+
+          // Kirim FCM token ke endpoint /auth/fcm-token dengan Bearer token Laravel
+          unawaited(
+            NotificationService.syncFcmTokenToBackend(token: fcmToken),
+          );
 
           return null; // berhasil
         }

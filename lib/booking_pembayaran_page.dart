@@ -76,16 +76,40 @@ class _BookingPembayaranPageState extends State<BookingPembayaranPage> {
             'Kost')
         .toString();
 
-    final startDate = (raw['start_date'] ?? raw['check_in'] ?? '').toString();
-    final duration = (raw['duration_months'] ?? raw['durasi'] ?? '').toString();
+    final startDate = (raw['tanggal_masuk'] ??
+            raw['start_date'] ??
+            raw['check_in'] ??
+            '')
+        .toString()
+        .trim();
+    final endDate = (raw['end_date'] ?? raw['tanggal_keluar'] ?? '')
+        .toString()
+        .trim();
+    final tipeSewa = (raw['tipe_sewa'] ?? 'bulanan').toString().trim();
+    final duration = (raw['durasi'] ??
+            raw['durasi_bulan'] ??
+            raw['duration_months'] ??
+            '')
+        .toString()
+        .trim();
+    final unit = tipeSewa.toLowerCase() == 'harian'
+        ? 'Hari'
+        : tipeSewa.toLowerCase() == 'mingguan'
+            ? 'Minggu'
+            : 'Bulan';
     final period = (raw['period']?.toString().trim().isNotEmpty == true)
         ? raw['period'].toString().trim()
         : (startDate.isNotEmpty
-            ? 'Masuk: $startDate${duration.isNotEmpty ? ' • $duration Bulan' : ''}'
-            : (duration.isNotEmpty ? '$duration Bulan' : '-'));
+            ? 'Masuk: $startDate${endDate.isNotEmpty ? ' s/d $endDate' : ''}${duration.isNotEmpty ? ' • $duration $unit' : ''}'
+            : (duration.isNotEmpty ? '$duration $unit' : '-'));
 
-    final rawTotal =
-        raw['total'] ?? raw['total_price'] ?? raw['totalBayar'] ?? raw['amount'];
+    final rawTotal = raw['total_harga'] ??
+        raw['total'] ??
+        raw['total_price'] ??
+        raw['totalBayar'] ??
+        raw['amount'] ??
+        raw['monthly_price'] ??
+        kost['price_per_month'];
     final total = _formatRupiah(rawTotal);
 
     final status = _normalizeStatus(raw['status']);
@@ -102,6 +126,7 @@ class _BookingPembayaranPageState extends State<BookingPembayaranPage> {
       'title': title,
       'period': period,
       'total': total,
+      'status_raw': (raw['status_raw'] ?? raw['status'] ?? '').toString(),
       'status': status,
       'image': image,
       'extraInfo': raw['extraInfo'] ?? raw['payment_deadline'],
@@ -149,7 +174,7 @@ class _BookingPembayaranPageState extends State<BookingPembayaranPage> {
         headers['Authorization'] = 'Bearer $token';
       }
       final response = await http
-          .get(Uri.parse('${ApiConfig.baseUrl}/bookings'), headers: headers)
+          .get(Uri.parse('${ApiConfig.baseUrl}/bookings/my'), headers: headers)
           .timeout(const Duration(seconds: 6));
 
       if (response.statusCode == 200) {
@@ -660,8 +685,21 @@ class _BookingPembayaranPageState extends State<BookingPembayaranPage> {
                           context,
                           MaterialPageRoute(
                             builder: (context) => PaymentPage(
+                              bookingId: int.tryParse(item['id'].toString()),
+                              kostData: item['kostData'],
                               kostName: item['title'].toString(),
                               nominal: item['total'].toString(),
+                              namaPenyewa: item['tenant_name']?.toString(),
+                              noTelepon: item['tenant_phone']?.toString(),
+                              jadwalMasuk: item['tanggal_masuk']?.toString(),
+                              jadwalKeluar: (item['tanggal_keluar'] ??
+                                      item['end_date'])
+                                  ?.toString(),
+                              tipeSewa: item['tipe_sewa']?.toString(),
+                              durasi: int.tryParse(
+                                  item['durasi']?.toString() ?? ''),
+                              totalHarga: int.tryParse(
+                                  item['total_harga']?.toString() ?? ''),
                             ),
                           ),
                         );
@@ -695,7 +733,9 @@ class _BookingPembayaranPageState extends State<BookingPembayaranPage> {
                   Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (context) => const DetailPembayaranPage(),
+                      builder: (context) => DetailPembayaranPage(
+                        paymentData: Map<String, dynamic>.from(item),
+                      ),
                     ),
                   );
                 },

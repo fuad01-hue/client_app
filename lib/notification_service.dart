@@ -5,7 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -69,6 +69,10 @@ class NotificationService {
   NotificationService._();
 
   static final FirebaseMessaging _messaging = FirebaseMessaging.instance;
+
+  /// Key global untuk menampilkan banner notifikasi foreground dari mana saja.
+  static final GlobalKey<ScaffoldMessengerState> scaffoldMessengerKey =
+      GlobalKey<ScaffoldMessengerState>();
 
   static final ValueNotifier<List<AppNotification>> notificationsNotifier =
       ValueNotifier<List<AppNotification>>([]);
@@ -356,9 +360,119 @@ class NotificationService {
     return 'Minggu ini';
   }
 
+  /// Kirim token FCM ke backend Laravel (`POST /api/auth/fcm-token`) dengan Bearer token.
+  static Future<void> syncFcmTokenToBackend({String? token}) async {
+    try {
+      if (AuthService.authToken == null || AuthService.authToken!.isEmpty) {
+        await AuthService.restoreSession();
+      }
+      final bearerToken = AuthService.authToken;
+      if (bearerToken == null || bearerToken.isEmpty) {
+        return;
+      }
+
+      final fcmToken = token ?? await _messaging.getToken();
+      if (fcmToken == null || fcmToken.isEmpty) {
+        return;
+      }
+
+      final response = await http
+          .post(
+            Uri.parse('${ApiConfig.baseUrl}/auth/fcm-token'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+              'Authorization': 'Bearer $bearerToken',
+            },
+            body: jsonEncode({'fcm_token': fcmToken}),
+          )
+          .timeout(ApiConfig.timeout);
+
+      debugPrint(
+        '[NotificationService] POST /auth/fcm-token HTTP ${response.statusCode}',
+      );
+    } catch (e) {
+      debugPrint('[NotificationService] Gagal kirim FCM token ke backend: $e');
+    }
+  }
+
+  /// Menampilkan banner notifikasi saat aplikasi berada di foreground.
+  static void _showForegroundBanner(RemoteMessage message) {
+    final title = message.notification?.title ??
+        message.data['title']?.toString() ??
+        'Notifikasi Baru';
+    final body = message.notification?.body ??
+        message.data['body']?.toString() ??
+        message.data['message']?.toString() ??
+        '';
+
+    final messenger = scaffoldMessengerKey.currentState;
+    if (messenger == null) return;
+
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: Colors.white,
+        elevation: 8,
+        duration: const Duration(seconds: 4),
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Color(0x26157CFD)),
+        ),
+        content: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(top: 2),
+              child: Icon(
+                Icons.notifications_active,
+                color: Color(0xFF157CFD),
+                size: 22,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.black87,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                    ),
+                  ),
+                  if (body.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      body,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.black54,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   /// Inisialisasi FCM:
   /// - Meminta izin notifikasi
   /// - Mengambil & mencetak FCM Token ke console
+  /// - Mengirim FCM Token ke backend Laravel jika user sudah login
   /// - Menangani notifikasi foreground & background
   static Future<void> init() async {
     try {
@@ -372,8 +486,13 @@ class NotificationService {
       final token = await _messaging.getToken();
       debugPrint('FCM TOKEN: $token');
 
+      if (token != null && token.isNotEmpty) {
+        unawaited(syncFcmTokenToBackend(token: token));
+      }
+
       _messaging.onTokenRefresh.listen((newToken) {
         debugPrint('FCM TOKEN REFRESHED: $newToken');
+        unawaited(syncFcmTokenToBackend(token: newToken));
       });
 
       FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
@@ -383,6 +502,8 @@ class NotificationService {
           'FCM Foreground Message: ${message.notification?.title} - '
           '${message.notification?.body}',
         );
+        _showForegroundBanner(message);
+        unawaited(refreshBackendNotifications());
       });
     } catch (e) {
       debugPrint('Gagal inisialisasi NotificationService: $e');

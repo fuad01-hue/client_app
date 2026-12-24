@@ -116,13 +116,20 @@ class _DashboardPageState extends State<DashboardPage> {
                   ? apiImage
                   : fallbackImage;
 
-              final rawCity = map['city']?.toString().trim();
-              final rawAddress = map['address']?.toString().trim();
-              final location = (rawCity != null && rawCity.isNotEmpty)
-                  ? rawCity
-                  : (rawAddress != null && rawAddress.isNotEmpty)
-                      ? rawAddress
-                      : 'Kota Lhokseumawe';
+              final rawCity = (map['city'] ?? map['kota'])?.toString().trim();
+              final rawAddress = (map['address'] ?? map['alamat'] ?? map['lokasi'])
+                  ?.toString()
+                  .trim();
+              final location = (rawAddress != null &&
+                      rawAddress.isNotEmpty &&
+                      rawCity != null &&
+                      rawCity.isNotEmpty)
+                  ? '$rawAddress, $rawCity'
+                  : (rawCity != null && rawCity.isNotEmpty)
+                      ? rawCity
+                      : (rawAddress != null && rawAddress.isNotEmpty)
+                          ? rawAddress
+                          : '';
 
               final rawDescription = map['description']?.toString() ?? '';
               final kostType = _resolveKostType(
@@ -135,11 +142,15 @@ class _DashboardPageState extends State<DashboardPage> {
                 'name': name,
                 'location': location,
                 'address': rawAddress ?? '',
+                'city': rawCity ?? '',
+                'latitude': map['latitude'],
+                'longitude': map['longitude'],
                 'price': formattedPrice,
                 'favPrice': formattedPrice,
                 'price_per_month': rawPrice,
                 'type': kostType,
                 'image': imagePath,
+                'image_url': apiImage ?? '',
                 'facilities': map['facilities'] ?? '',
                 'description': rawDescription,
                 'available_rooms': map['available_rooms'] ?? '0',

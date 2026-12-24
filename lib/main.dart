@@ -49,8 +49,9 @@ class AyoKostApp extends StatelessWidget {
     );
 
     return MaterialApp(
-      title: 'Ayo Kost!',
+      title: 'AyoKost',
       debugShowCheckedModeBanner: false,
+      scaffoldMessengerKey: NotificationService.scaffoldMessengerKey,
       theme: base.copyWith(
         textTheme: GoogleFonts.poppinsTextTheme(base.textTheme),
       ),

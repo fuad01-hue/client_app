@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'api_config.dart';
 import 'services/review_service.dart';
 
 class UlasanSayaPage extends StatefulWidget {
@@ -75,13 +77,33 @@ class _UlasanSayaPageState extends State<UlasanSayaPage> {
       final savedBelum = prefs.getString(_kPrefsKeyBelum);
       final savedSudah = prefs.getString(_kPrefsKeySudah);
       final remoteMyReviews = await ReviewService.getMyReviews();
+      List<Map<String, dynamic>> remoteKosts = [];
+      try {
+        final res = await http
+            .get(Uri.parse('${ApiConfig.baseUrl}/kosts'))
+            .timeout(const Duration(seconds: 6));
+        if (res.statusCode == 200) {
+          final decoded = jsonDecode(res.body);
+          final List rawList = decoded is List
+              ? decoded
+              : (decoded['data'] as List? ?? []);
+          remoteKosts = rawList
+              .whereType<Map>()
+              .map((k) => {
+                    'kost_id': (k['id'] ?? '').toString(),
+                    'title': (k['name'] ?? 'Kos').toString(),
+                    'date': 'Sewa aktif',
+                    'image': (k['image_url'] ??
+                            k['image'] ??
+                            'assets/Kost-Mahogani.png')
+                        .toString(),
+                  })
+              .where((k) => (k['kost_id'] as String).isNotEmpty)
+              .toList();
+        }
+      } catch (_) {}
       if (!mounted) return;
       setState(() {
-        if (savedBelum != null) {
-          final decoded = jsonDecode(savedBelum) as List;
-          _belumDiulasList =
-              decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
-        }
         if (remoteMyReviews.isNotEmpty) {
           _sudahDiulasList = remoteMyReviews
               .map((r) => {
@@ -99,6 +121,22 @@ class _UlasanSayaPageState extends State<UlasanSayaPage> {
         } else if (savedSudah != null) {
           final decoded = jsonDecode(savedSudah) as List;
           _sudahDiulasList =
+              decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        }
+
+        if (remoteKosts.isNotEmpty) {
+          final reviewedIds = _sudahDiulasList
+              .map((e) => (e['kost_id'] ?? '').toString())
+              .toSet();
+          final pending = remoteKosts
+              .where((k) => !reviewedIds.contains(k['kost_id'].toString()))
+              .toList();
+          if (pending.isNotEmpty) {
+            _belumDiulasList = pending;
+          }
+        } else if (savedBelum != null) {
+          final decoded = jsonDecode(savedBelum) as List;
+          _belumDiulasList =
               decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
         }
       });
